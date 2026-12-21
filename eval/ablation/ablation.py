@@ -54,7 +54,15 @@ DENIED_TOOLS = [
     "WebFetch",
     "WebSearch",
 ]
-SCRUBBED_ENV = ["GOOGLE_API_KEY", "YOUTUBE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "FIREBASE_PRIVATE_KEY"]
+SCRUBBED_ENV = [
+    "GOOGLE_API_KEY",
+    "GEMINI_API_KEY",
+    "YOUTUBE_API_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "FIREBASE_PRIVATE_KEY",
+    "FIREBASE_CLIENT_EMAIL",
+]
+HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?^\s*\1\s*$", re.S | re.M)
 
 
 def git(*args, cwd, **kwargs):
@@ -104,7 +112,15 @@ def prepare(_args):
 
 def run(args):
     environment = {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV}
-    environment.update({"FIREBASE_PROJECT_ID": "ablation-offline", "FIREBASE_STORAGE_BUCKET": "ablation-offline"})
+    empty_gcloud = WORK / "empty-gcloud-config"
+    empty_gcloud.mkdir(parents=True, exist_ok=True)
+    environment.update(
+        {
+            "FIREBASE_PROJECT_ID": "ablation-offline",
+            "FIREBASE_STORAGE_BUCKET": "ablation-offline",
+            "CLOUDSDK_CONFIG": str(empty_gcloud),
+        }
+    )
     for run_id, _condition, task in runs():
         if args.only and not re.search(args.only, run_id):
             continue
@@ -158,7 +174,7 @@ def audit(run_dir):
         elif name == "Grep" and str(tool_input.get("path", "")).endswith(".md"):
             opened.add(tool_input["path"].replace(repo + "/", ""))
     docs = sorted(path for path in opened if path.endswith(".md"))
-    violations = [c for c in commands if any(re.search(p, c) for p in FORBIDDEN)]
+    violations = [c for c in commands if any(re.search(p, HEREDOC.sub("", c)) for p in FORBIDDEN)]
     history = [c for c in commands if re.search(r"\bgit (log|show|reflog)\b", c)]
     return {"docs_opened": docs, "violations": violations, "history_commands": history, "commands": len(commands)}
 

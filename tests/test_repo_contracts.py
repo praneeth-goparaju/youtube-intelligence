@@ -93,6 +93,9 @@ def test_relative_doc_links_resolve(doc):
         assert (doc.parent / target).exists(), f"{doc.relative_to(ROOT)} links to missing {target}"
 
 
-def test_ablation_variant_b_is_the_root_instructions():
-    """CLAUDE.md is the B condition of eval/ablation; change both together and re-run the eval."""
-    assert (ROOT / "CLAUDE.md").read_text() == (ROOT / "eval/ablation/variants/B.md").read_text()
+def test_root_instructions_are_the_condition_the_ablation_kept():
+    """CLAUDE.md is condition C of eval/ablation, which the pre-registered prune rule kept; change both together."""
+    variant = ROOT / "eval/ablation/variants/C.md"
+    if not variant.exists():
+        pytest.skip("eval/ is not copied into ablation clones")
+    assert (ROOT / "CLAUDE.md").read_text() == variant.read_text()

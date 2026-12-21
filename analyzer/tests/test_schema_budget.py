@@ -42,3 +42,20 @@ def test_schema_has_no_optional_or_described_fields(model):
     for path, field in _fields(model):
         assert field.description is None, f"{path} has a Field description"
         assert type(None) not in get_args(field.annotation), f"{path} is Optional"
+
+
+ALLOWED_LEAF_TYPES = {bool, int, float, str, list[str]}
+
+
+@pytest.mark.parametrize("model", [ThumbnailAnalysisSchema, TitleDescriptionAnalysisSchema])
+def test_schema_uses_only_plain_types(model):
+    """Literal, Enum and nested lists add constraint states; enum values belong in the prompt."""
+    for path, field in _fields(model):
+        annotation = field.annotation
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            continue
+        if get_args(annotation) and get_args(annotation)[0] is not str:
+            item = get_args(annotation)[0]
+            assert isinstance(item, type) and issubclass(item, BaseModel), f"{path} is {annotation}"
+            continue
+        assert annotation in ALLOWED_LEAF_TYPES, f"{path} is {annotation}; use bool, int, float, str or list[str]"
