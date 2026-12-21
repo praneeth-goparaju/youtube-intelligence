@@ -52,5 +52,19 @@ service cloud.firestore {
     match /rateLimits/{docId} {
       allow read, write: if false;
     }
+
+    // Saved recommendation generations - admin only (Cloud Functions)
+    match /generations/{generationId} {
+      allow read, write: if false;
+    }
+
+    // Connection probes written by scraper validation - admin only
+    match /_test/{docId} {
+      allow read, write: if false;
+    }
+
+    match /_validation/{docId} {
+      allow read, write: if false;
+    }
   }
 }

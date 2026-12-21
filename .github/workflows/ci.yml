@@ -16,8 +16,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install ruff==0.17.0
-      - run: ruff check analyzer/ insights/ shared/ scripts/verify.py
-      - run: ruff format --check analyzer/ insights/ shared/ scripts/verify.py
+      - run: ruff check analyzer/ insights/ shared/ tests/ conftest.py scripts/verify.py
+      - run: ruff format --check analyzer/ insights/ shared/ tests/ conftest.py scripts/verify.py
 
   typecheck-scraper:
     name: Typecheck Scraper
