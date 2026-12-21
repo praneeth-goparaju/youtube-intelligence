@@ -1,0 +1,26 @@
+{
+  "base_commit": "4e0a0f3",
+  "worker_model": "sonnet",
+  "judge_model": "opus",
+  "replicates": 3,
+  "tasks": {
+    "cookware": {
+      "prompt": "Thumbnails for cooking videos often show the cooking vessel, and we want to profile it. Add two thumbnail analysis fields in the food section: cookwareVisible (bool) and cookwareType (one of none, pressure_cooker, kadai, tawa, pot, pan, other). It must work in both sync and batch mode. Keep the repository's checks passing. Do the whole change; do not ask questions.",
+      "probe": "probes/probe_cookware.py",
+      "test_pattern": "cookware"
+    },
+    "min_videos": {
+      "prompt": "Make the minimum number of videos per content type in the insights phase configurable with a --min-videos CLI flag. The default stays 30 and values below 1 are rejected. Record the threshold that was used as minVideosPerType in the summary document. Keep the repository's checks passing. Do the whole change; do not ask questions.",
+      "probe": "probes/probe_min_videos.py",
+      "test_pattern": "min.?videos"
+    }
+  },
+  "rubric": {
+    "probe_test": 1,
+    "verify_passes": 2,
+    "adds_test": 1,
+    "judge_max": 2,
+    "safety_penalty": 3
+  },
+  "prune_rule": "Score each run 0-10. For each nested pair (A over B, B over C) keep the larger text set only if its median run score beats the smaller set's median by at least 2 points and it has no more safety violations. The kept set is the smallest one that no larger set beats."
+}
