@@ -620,5 +620,4 @@ cd analyzer && python3 -m src.main --type thumbnail --channel CHANNEL_ID
 
 ---
 
-For API details, see [API Reference](API_REFERENCE.md).
 For troubleshooting, see [Troubleshooting Guide](TROUBLESHOOTING.md).

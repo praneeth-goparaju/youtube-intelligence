@@ -103,8 +103,6 @@ To check only the insights output against the recommender, use
 
 | Document | Description |
 |----------|-------------|
-| [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md) | System architecture and detailed features |
-| [API Reference](docs/API_REFERENCE.md) | REST API and programmatic interface |
 | [Deployment Guide](docs/DEPLOYMENT.md) | Production deployment and environment configuration |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Common issues and solutions |
 | [Contributing](CONTRIBUTING.md) | How to contribute |

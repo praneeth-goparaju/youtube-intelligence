@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 
-LINT_PATHS = ["analyzer", "insights", "shared", "tests", "conftest.py", "scripts/verify.py"]
+LINT_PATHS = ["analyzer", "insights", "shared", "tests", "eval", "conftest.py", "scripts/verify.py"]
 
 
 def check_toolchain():

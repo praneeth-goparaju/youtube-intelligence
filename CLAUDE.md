@@ -1,270 +1,30 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+YouTube channel analytics in four phases that hand off through Firestore:
+`scraper/` (TypeScript, YouTube Data API) → `analyzer/` (Python, Gemini vision + text) →
+`insights/` (Python, per-content-type profiles and gaps) → `functions/` (TypeScript recommender, CLI + Firebase Functions).
+`shared/` holds the Python config, constants and Gemini settings both Python phases use.
 
-## Project Overview
+## Checks
 
-YouTube Intelligence System - a multi-phase analytics platform that scrapes YouTube channel data, analyzes content with Gemini AI, discovers performance patterns, and generates recommendations for new video creation.
+Run `python scripts/verify.py` from the repo root inside `.venv` (Python 3.11) before you push.
+It runs everything CI runs: pytest, ruff, tsc, vitest, jest and the insights→recommender contract.
+Each CLI documents itself with `--help`.
 
-## Architecture
+## Things the checks cannot catch
 
-Four-phase system with separate technology stacks:
-
-1. **Phase 1 - Scraper (TypeScript)**: YouTube Data API v3 integration, stores in Firebase Firestore/Storage
-2. **Phase 2 - Analyzer (Python)**: Gemini 2.5 Flash for thumbnail vision + hybrid local/LLM title+description analysis (2 API calls per video)
-3. **Phase 3 - Insights (Python)**: Per-content-type feature profiling (all vs top 10% by viewsPerSubscriber) and content gap analysis
-4. **Phase 4 - Recommender (TypeScript)**: AI-powered recommendation engine (CLI + Firebase Functions API)
-
-**Data Flow**: Scraper → Firestore → Analyzer → Firestore → Insights → Firestore → Recommender
-
-**Shared code**: `shared/` Python package provides base config classes (`BaseFirebaseConfig`, `BaseGeminiConfig`), env loading utilities, Firestore collection/analysis type constants, and Gemini model config. Used by both analyzer and insights phases.
-
-**Recommender bridge**: `insights/src/recommender_bridge.py` hands insight output to the recommender.
-
-## Project Structure
-
-```
-config/channels.json    # Input channel list (URL, category, priority)
-data/batch/             # Batch mode JSONL request/result files (gitignored)
-data/channels-review.csv.example
-shared/                 # Python shared utilities (config, constants, firebase_utils, gemini_utils)
-scraper/                # Phase 1 - TypeScript
-analyzer/               # Phase 2 - Python (src/, tests/, scripts/)
-insights/               # Phase 3 - Python (src/, tests/)
-functions/              # Phase 4 - TypeScript (Firebase Functions)
-```
-
-`config/channels.json` defines all target channels with `url`, `category`, `priority` (1-3). The `settings` block controls `maxVideosPerChannel`, `includeShorts`, `includePrivate`, and `skipShortThumbnails`.
-
-## Setup
-
-```bash
-# Python dependencies (analyzer + insights)
-pip install -r requirements.txt
-
-# TypeScript dependencies
-cd scraper && npm install
-cd ../functions && npm install
-```
-
-## Commands
-
-### Scraper (Phase 1)
-```bash
-cd scraper
-npm start                       # Run scraper (full initial scrape)
-npm start -- --update           # Incremental update (fetch only new videos for completed channels)
-npm start -- --refresh          # Refresh stats (views, likes, comments) for all existing videos
-npm start -- --update --refresh # Find new videos AND refresh all existing video stats
-npm start -- --ignore-quota     # Ignore quota checks (use with caution)
-npm test                        # Run vitest tests
-npx tsx scripts/validate.ts     # Test API connections
-npx tsx scripts/reset-progress.ts          # Clear progress for re-run
-npx tsx scripts/check-status.ts            # Show scrape progress summary
-npx tsx scripts/delete-short-thumbnails.ts # Remove thumbnails for Shorts from Storage
-npx tsx scripts/migrate-unresolved.ts      # Retry unresolved channel URLs
-```
-
-### Analyzer (Phase 2)
-```bash
-cd analyzer
-
-# Sync mode (default — per-video API calls)
-python -m src.main --type thumbnail                                 # Thumbnail vision analysis only
-python -m src.main --type title_description                         # Combined title+description text analysis only
-python -m src.main --type title_description --channel CHANNEL_ID    # Specific channel
-python -m src.main --limit 50                                       # Limit videos per channel
-python -m src.main --validate                                       # Test connections only
-
-# Batch mode (Gemini Batch API — 50% cost savings, works on all tiers)
-python -m src.main --mode batch --type thumbnail                              # Full: prepare → submit → poll → import
-python -m src.main --mode batch --type all                                    # Both analysis types
-python -m src.main --mode batch --type title_description                      # Title+desc only (auto-picks all channels)
-python -m src.main --mode batch --phase prepare --type thumbnail              # Only build JSONL file
-python -m src.main --mode batch --phase submit --type thumbnail               # Submit prepared JSONL
-python -m src.main --mode batch --phase poll --type thumbnail                 # Poll running job until done
-python -m src.main --mode batch --phase import --type thumbnail               # Import completed results to Firestore
-python -m src.main --mode batch --phase status                                # Show all batch job statuses
-python -m src.main --mode batch --channel UCxxx --type thumbnail              # Single channel
-python -m src.main --mode batch --phase prepare --type thumbnail --batch-size 10  # Small test batch
-python -m src.main --mode batch --type thumbnail --loop                           # Loop until all videos analyzed
-python -m src.main --mode batch --phase poll --job-name JOB_NAME                  # Poll specific job
-python -m src.main --mode batch --phase poll --poll-interval 120                  # Custom poll interval (seconds)
-
-python -m pytest tests/                                                       # Run tests
-```
-
-### Insights (Phase 3)
-```bash
-cd insights
-python -m src.main                    # Generate all insights (profiles + gaps + bridge)
-python -m src.main --type profiles    # Per-content-type profiles only
-python -m src.main --type gaps         # Content gap analysis only
-python -m src.main --type bridge       # Recommender bridge documents only
-python -m src.main --channel UCxxx     # Single channel (dry run — no Firestore writes)
-python -m src.main --dry-run           # Skip Firestore writes, local files only
-python -m pytest tests/
-```
-
-### Recommender (Phase 4)
-```bash
-cd functions
-npm install
-
-# CLI usage
-npm run recommend -- --topic "Hyderabadi Biryani" --type recipe
-npm run recommend -- --topic "Biryani" --angle "Restaurant secret" --output recommendation.json
-npm run recommend -- --topic "Biryani" --audience "Home cooks"    # Custom target audience
-npm run recommend -- --topic "Biryani" --no-thumbnail             # Skip AI thumbnail generation
-npm run recommend -- --ideas                                      # Generate data-backed video ideas
-
-# API usage (local emulator)
-npm run serve
-curl -X POST http://localhost:5001/PROJECT/us-central1/recommend \
-  -H "Content-Type: application/json" \
-  -d '{"topic": "Biryani", "type": "recipe"}'
-
-# Additional API endpoints
-# POST /ideas              - Generate video ideas
-# POST /generationsSave   - Save a generation result
-# GET  /generationsList   - List saved generations
-# GET  /health             - Health check
-
-# Callable functions (Firebase SDK httpsCallable, functions/src/index.ts)
-# getRecommendation        - Generate a recommendation (auth required)
-# getIdeas                 - Generate data-backed video ideas (auth required)
-
-# Deploy to Firebase
-npm run deploy
-```
-
-## Environment Variables
-
-Required in `.env`:
-- `YOUTUBE_API_KEY` - YouTube Data API v3
-- `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_STORAGE_BUCKET`
-- `GOOGLE_API_KEY` - Gemini API for analysis
-
-## Security Configuration
-
-For Firebase Functions deployment, set these secrets:
-```bash
-firebase functions:secrets:set GOOGLE_API_KEY        # Required: Gemini API key
-firebase functions:secrets:set RECOMMEND_API_KEY     # Required: API key for authentication
-```
-
-Set the ordinary `ALLOWED_ORIGINS` parameter in `functions/.env` to a
-comma-separated list of allowed origins. For local Firebase emulators, put
-`GOOGLE_API_KEY` and `RECOMMEND_API_KEY` in `functions/.secret.local`.
-
-API Authentication:
-- All `/recommend` and `/ideas` endpoint calls require `Authorization: Bearer <API_KEY>` header
-- Rate limiting: 100 requests per hour per API key
-- Firestore rules require Firebase Authentication for client reads
-
-## Key Technical Considerations
-
-- YouTube API quota is 10,000 units/day; scraper saves progress and resumes
-- Channel URLs resolve via: `@handle` (1 unit), `/channel/UCxxx` (direct), `/user/` (1 unit), `/c/` (101 units - avoid)
-- Uploads playlist ID: replace `UC` prefix with `UU` in channel ID
-- Batch video details requests in groups of 50
-- Use `mqdefault` thumbnail quality for storage efficiency
-- Duration format is ISO 8601 (e.g., `PT15M33S`)
-- Both scraper and analyzer track progress in Firestore for resumable operations
-- Scraper supports `--update` mode for incremental fetching of new videos only
-- Scraper skips short thumbnails when `skipShortThumbnails: true` in channels.json settings
-- Unresolved channel URLs are tracked in Firestore for retry
-- Recommender falls back to template-based generation if Gemini fails
-
-## Testing
-
-- **Scraper**: Vitest — `cd scraper && npm test` (tests in `scraper/tests/`)
-- **Analyzer**: pytest — `cd analyzer && python -m pytest tests/` (fixtures in `conftest.py`)
-- **Insights**: pytest — `cd insights && python -m pytest tests/` (fixtures in `conftest.py`)
-- Run all tests, type checks, Python lint and formatting checks, and the insights integration check with `python scripts/verify.py` from the repository root. Install Ruff first with `python -m pip install ruff==0.17.0` (the version CI pins).
-
-## Lint & typecheck (CI-enforced)
-
-- Python: `ruff check analyzer/ insights/ shared/ scripts/verify.py` and
-  `ruff format --check analyzer/ insights/ shared/ scripts/verify.py` (config in
-  `pyproject.toml`: line-length 120, py311).
-- TypeScript: `npx tsc --noEmit` in `scraper/` and `functions/`.
+- Never run anything that spends YouTube quota, Gemini credits or writes production Firestore
+  (scraper runs, analyzer runs, batch submits, deploys) unless asked. Test with mocked transports;
+  tests fail on any real network connection. `insights --dry-run` skips writes but still reads Firestore.
+- New Gemini fields: semantic judgments go in `analyzer/src/batch_api/schemas.py` with their allowed
+  values listed in the matching prompt in `analyzer/src/prompts/`; anything computable by regex or
+  Unicode goes in `analyzer/src/analyzers/local_text_features.py` instead, because the response
+  schema has a hard size budget (a test enforces it) and the thumbnail schema has little room left.
+- Firestore may still hold legacy analysis types (`title`, `description`, `tags`, `content_structure`);
+  keep the insights fallback to legacy `title` when `title_description` is missing.
+- Keep `firestore.rules` as the list of collections: a new collection needs its own rule (a test checks).
 
 ## Model routing
 
-- **opus** — Gemini prompt & schema engineering (`analyzer/src/prompts/`,
-  `batch_api/schemas.py` — response_schema budget ~13.5k chars),
-  batch-pipeline debugging (prepare→submit→poll→import), statistics work in
-  `insights/`.
-- **sonnet** — scraper features (TypeScript), CI fixes, tests, docs,
-  dependency maintenance.
-
-## Firebase Collections
-
-- `channels/{channelId}` - Channel metadata and stats
-- `channels/{channelId}/videos/{videoId}` - Video data with calculated metrics
-- `channels/{channelId}/videos/{videoId}/analysis/{type}` - AI analysis results (thumbnail, title_description)
-- `batch_jobs/{jobId}` - Batch API job tracking (state, request count, import status)
-- `scrape_progress/{channelId}` - Resume state for interrupted scrapes
-- `unresolved_channels/{id}` - Channel URLs that failed resolution (for retry)
-- `insights/{contentType}` - Per-content-type profiles (thumbnail + title features, all vs top 10%)
-- `insights/contentGaps` - Content gap and keyword opportunity analysis
-- `insights/summary` - Overview of all content types and counts
-
-## Calculated Video Metrics
-
-The scraper calculates these performance/timing metrics for each video:
-- `engagementRate`: ((likes + comments) / views) * 100
-- `likeRatio`: (likes / views) * 100
-- `commentRatio`: (comments / views) * 100
-- `viewsPerDay`: views / days since publish
-- `viewsPerSubscriber`: views / channel subscriber count
-- `publishDayOfWeek`, `publishHourIST`: publish timing
-- `tagCount`: number of tags
-
-Text analysis fields (titleLength, hasEmoji, etc.) are computed by the analyzer's `local_text_features.py`, not the scraper.
-
-## AI Analysis Models
-
-All analysis uses Gemini 2.5 Flash (`gemini-2.5-flash`) with 2 API calls per video:
-
-1. **Thumbnail** (vision call): Composition, colors, text, food, graphics, psychology (~109 fields, 100% Gemini)
-2. **Title + Description** (hybrid local + LLM): ~134 total fields per video
-   - **75 Gemini fields** (semantic): pattern recognition, transliteration, code-switching, power words, triggers, keywords, niche classification, content signals, recipe detection, SEO assessment, comment question
-   - **59 local fields** (`local_text_features.py`): formatting (20), structure counts (8), language detection (8), hooks basics (3), desc structure/timestamps/hashtags/CTAs/links/monetization (20)
-   - Local fields are computed via regex/Unicode detection (no API cost, no hallucination)
-   - Both are merged into a single analysis document in Firestore
-
-### Two Processing Modes
-
-- **Sync mode** (default): Per-video API calls using the `google-genai` SDK. Uses `response_schema` (Pydantic models) and `system_instruction` for structured JSON output. Local features computed inline and merged before saving.
-- **Batch mode**: Gemini Batch API using `google-genai` SDK. Builds JSONL request files, submits as batch jobs, polls for completion, imports results. 50% cost savings. Works on all tiers but batch size is constrained by enqueued token limits (Tier 1: ~680 requests/job, Tier 2: ~90K requests/job). Local features computed during the import phase.
-
-### Batch Mode Workflow
-
-1. **Prepare**: Scans Firestore for unanalyzed videos, writes JSONL to `data/batch/`
-2. **Submit**: Uploads JSONL via Files API, creates batch job, tracks in Firestore `batch_jobs`
-3. **Poll**: Checks job status every 60s until terminal state (can be interrupted and resumed)
-4. **Import**: Downloads result JSONL, parses each line, computes local features for title_description, merges, saves to Firestore analysis subcollections
-
-Batch request key format: `{channelId}_{videoId}_{analysisType}` — parsed back using fixed-length channel IDs (24 chars starting with UC) and 11-char video IDs.
-
-Thumbnails use GCS URIs (`gs://{bucket}/thumbnails/UCxxx/videoId.jpg`) directly in batch requests since Firebase Storage is Google Cloud Storage.
-
-### Gemini API Tier Limits for Batch
-
-| Tier | Enqueued Token Limit | Max requests per job | Jobs for 208K videos × 2 types |
-|------|---------------------|---------------------|-------------------------------|
-| Tier 1 | 3M tokens | ~680 | ~612 sequential jobs |
-| Tier 2 | 400M tokens | ~50K (API max) | ~10 sequential jobs |
-| Tier 3 | 1B tokens | ~50K (API max) | ~10 jobs, multiple concurrent |
-
-Tier 2 requires: $250 cumulative Google Cloud spending + 30 days since first payment.
-
-### Gemini Schema Budget
-
-The `response_schema` has a hard constraint limit of ~13,500 chars of JSON schema.
-- **Thumbnail**: 12,187 chars (tight but stable)
-- **Title+Desc**: 8,092 chars (5,408 chars free after moving 59 fields to local computation)
-
-Legacy analysis types (title, description, tags, content_structure) are no longer generated but may exist in Firestore from previous runs. The insights phase falls back to legacy `title` analysis when `title_description` is not available.
+- **opus**: Gemini prompt and schema work, batch-pipeline debugging, statistics in `insights/`.
+- **sonnet**: scraper features, CI fixes, tests, docs, dependency maintenance.

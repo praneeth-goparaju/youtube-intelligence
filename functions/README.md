@@ -500,6 +500,5 @@ def get_recommendation(topic: str, content_type: str = 'recipe', api_key: str = 
 ## Related Documentation
 
 - [Deployment Guide](../docs/DEPLOYMENT.md) — Environment setup and deployment
-- [API Reference](../docs/API_REFERENCE.md) — Programmatic interface documentation
 - [Troubleshooting](../docs/TROUBLESHOOTING.md#phase-4-recommender-issues) — Common recommender issues
 - [Root README](../README.md) — Project overview

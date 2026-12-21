@@ -451,7 +451,6 @@ npm test -- --coverage
 ## Related Documentation
 
 - [Deployment Guide](../docs/DEPLOYMENT.md) — Environment setup and configuration
-- [Technical Documentation](../docs/TECHNICAL_DOCUMENTATION.md) — Firestore schemas and data structures
 - [Troubleshooting](../docs/TROUBLESHOOTING.md#phase-1-scraper-issues) — Common scraper issues
 - [CLAUDE.md](../CLAUDE.md) — Full command reference
 
@@ -464,4 +463,4 @@ After scraping completes:
 
 ---
 
-For more details, see the [Technical Documentation](../docs/TECHNICAL_DOCUMENTATION.md).
+

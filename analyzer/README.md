@@ -205,6 +205,5 @@ pytest tests/ --cov=src
 ## Related Documentation
 
 - [Deployment Guide](../docs/DEPLOYMENT.md) — Environment setup and configuration
-- [Technical Documentation](../docs/TECHNICAL_DOCUMENTATION.md) — Firestore schemas and data structures
 - [Troubleshooting](../docs/TROUBLESHOOTING.md#phase-2-analyzer-issues) — Common analyzer issues
 - [CLAUDE.md](../CLAUDE.md) — Full command reference

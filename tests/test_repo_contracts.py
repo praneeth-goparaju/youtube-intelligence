@@ -84,3 +84,15 @@ def test_documented_commands_exist(doc):
 
     for script in re.findall(r"\bscripts/([A-Za-z_-]+\.(?:ts|py))", text):
         assert (ROOT / "scraper/scripts" / script).exists() or (ROOT / "scripts" / script).exists(), script
+
+
+@pytest.mark.parametrize("doc", _tracked_markdown(), ids=lambda p: str(p.relative_to(ROOT)))
+def test_relative_doc_links_resolve(doc):
+    text = doc.read_text(encoding="utf-8")
+    for target in re.findall(r"\]\((?!https?:|mailto:|#)([^)#\s]+)", text):
+        assert (doc.parent / target).exists(), f"{doc.relative_to(ROOT)} links to missing {target}"
+
+
+def test_ablation_variant_b_is_the_root_instructions():
+    """CLAUDE.md is the B condition of eval/ablation; change both together and re-run the eval."""
+    assert (ROOT / "CLAUDE.md").read_text() == (ROOT / "eval/ablation/variants/B.md").read_text()
