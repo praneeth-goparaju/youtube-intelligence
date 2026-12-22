@@ -12,32 +12,28 @@ import re
 import unicodedata
 from typing import Any
 
-# ── Unicode range patterns ──────────────────────────────────────────────────
-
 _TELUGU_RE = re.compile(r"[\u0C00-\u0C7F]")
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 _LATIN_RE = re.compile(r"[a-zA-Z]")
 
-# Comprehensive emoji regex (emoji presentation sequences, modifiers, ZWJ sequences)
 _EMOJI_RE = re.compile(
     "["
-    "\U0001f600-\U0001f64f"  # emoticons
-    "\U0001f300-\U0001f5ff"  # misc symbols & pictographs
-    "\U0001f680-\U0001f6ff"  # transport & map
-    "\U0001f1e0-\U0001f1ff"  # flags
-    "\U0001f900-\U0001f9ff"  # supplemental symbols
-    "\U0001fa00-\U0001fa6f"  # chess symbols
-    "\U0001fa70-\U0001faff"  # symbols extended-A
-    "\U00002600-\U000026ff"  # misc symbols (sun, cloud, etc.)
-    "\U00002702-\U000027bf"  # dingbats
-    "\U0000200d"  # ZWJ
-    "\U0000fe0f"  # variation selector
-    "\U0001f200-\U0001f251"  # enclosed ideographic supplement
+    "\U0001f600-\U0001f64f"
+    "\U0001f300-\U0001f5ff"
+    "\U0001f680-\U0001f6ff"
+    "\U0001f1e0-\U0001f1ff"
+    "\U0001f900-\U0001f9ff"
+    "\U0001fa00-\U0001fa6f"
+    "\U0001fa70-\U0001faff"
+    "\U00002600-\U000026ff"
+    "\U00002702-\U000027bf"
+    "\U0000200d"
+    "\U0000fe0f"
+    "\U0001f200-\U0001f251"
     "]+",
     flags=re.UNICODE,
 )
 
-# ── Title patterns ──────────────────────────────────────────────────────────
 
 _BRACKET_RE = re.compile(r"[\(\)\[\]\{\}]")
 _ROUND_BRACKET_RE = re.compile(r"\(([^)]*)\)")
@@ -50,7 +46,6 @@ _NUMBER_RE = re.compile(r"\d+")
 _SPECIAL_CHAR_RE = re.compile(r"[^\w\s\u0C00-\u0C7F\u0900-\u097F]", re.UNICODE)
 _QUESTION_RE = re.compile(r"[?？]")
 
-# ── Description patterns ────────────────────────────────────────────────────
 
 _TIMESTAMP_RE = re.compile(r"\d{1,2}:\d{2}")
 _URL_RE = re.compile(r'https?://[^\s<>"\']+', re.IGNORECASE)
@@ -105,9 +100,6 @@ _DONATION_RE = re.compile(
 )
 
 
-# ── Helpers ─────────────────────────────────────────────────────────────────
-
-
 def _count_chars(text: str, pattern: re.Pattern) -> int:
     """Count characters matching a regex pattern."""
     return len(pattern.findall(text))
@@ -119,14 +111,11 @@ def _extract_emojis(text: str) -> list[str]:
     for char in text:
         if unicodedata.category(char).startswith(("So", "Sk")) or _EMOJI_RE.match(char):
             emojis.append(char)
-    # Also catch multi-char emoji sequences
     for match in _EMOJI_RE.finditer(text):
         seq = match.group().replace("\ufe0f", "").replace("\u200d", "")
         if len(seq) > 1:
-            # Multi-char sequence not already captured individually
             if match.group() not in emojis:
                 emojis.append(match.group())
-    # Deduplicate while preserving order
     seen = set()
     result = []
     for e in emojis:
@@ -222,11 +211,8 @@ def _detect_brackets(text: str) -> dict[str, Any]:
 
 def _detect_special_chars(text: str) -> dict[str, Any]:
     """Detect special characters (non-alphanumeric, non-space, non-script chars)."""
-    # Remove emojis first to avoid counting them as special chars
     no_emoji = _EMOJI_RE.sub("", text)
-    # Find special chars excluding common punctuation-like separators
     chars = set(_SPECIAL_CHAR_RE.findall(no_emoji))
-    # Remove common harmless chars
     chars -= {
         ",",
         ".",
@@ -300,7 +286,6 @@ def _classify_url(url: str) -> dict[str, bool]:
         "playlist": False,
         "website": False,
     }
-    # Extract domain
     domain_match = re.search(r"https?://(?:www\.)?([^/]+)", url_lower)
     domain = domain_match.group(1) if domain_match else ""
 
@@ -373,10 +358,7 @@ def _detect_languages(text: str) -> list[str]:
         languages.append("telugu")
     if _DEVANAGARI_RE.search(text):
         languages.append("hindi")
-    return languages or ["english"]  # Default to english
-
-
-# ── Main extraction ─────────────────────────────────────────────────────────
+    return languages or ["english"]
 
 
 def extract_local_features(title: str, description: str) -> dict[str, Any]:
@@ -406,7 +388,6 @@ def extract_local_features(title: str, description: str) -> dict[str, Any]:
 
 def _extract_title_structure(title: str) -> dict[str, Any]:
     """Extract deterministic structure fields from title."""
-    # Segment detection: common separators
     separators = ["|", " - ", " – ", " — ", ":", " / "]
     sep_found = "none"
     segments = [title]
@@ -424,7 +405,7 @@ def _extract_title_structure(title: str) -> dict[str, Any]:
     return {
         "segmentCount": len(segments),
         "separator": sep_found,
-        "separatorConsistent": True,  # Single separator type = consistent
+        "separatorConsistent": True,
         "characterCount": len(title),
         "characterCountNoSpaces": len(title.replace(" ", "")),
         "wordCount": len(title.split()),
@@ -540,7 +521,6 @@ def _extract_description_features(description: str) -> dict[str, Any]:
     hashtags = _HASHTAG_RE.findall(description)
     urls = _URL_RE.findall(description)
 
-    # Classify URLs
     has_social = False
     has_affiliate = False
     has_video = False
@@ -588,9 +568,6 @@ def _extract_description_features(description: str) -> dict[str, Any]:
             "hasDonationLink": bool(_DONATION_RE.search(description)),
         },
     }
-
-
-# ── Merge utility ───────────────────────────────────────────────────────────
 
 
 def deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:

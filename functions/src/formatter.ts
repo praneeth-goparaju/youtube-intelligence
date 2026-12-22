@@ -1,8 +1,3 @@
-/**
- * Formatted CLI output for recommendations.
- * Prints colored, structured sections instead of raw JSON.
- */
-
 import chalk from 'chalk';
 import type { RecommendationResponse, IdeaGenerationResponse, ContentType } from './types';
 
@@ -24,10 +19,8 @@ function section(emoji: string, title: string): string {
 export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths?: string[]): string {
   const lines: string[] = [];
 
-  // Header
   lines.push(header(`VIDEO RECOMMENDATION: ${rec.titles.primary.combined.split('|')[0]?.trim() || rec.titles.primary.combined}`));
 
-  // Titles
   lines.push(section('\uD83D\uDCCB', 'TITLES'));
   const p = rec.titles.primary;
   lines.push(`  Primary: ${chalk.white.bold(p.combined)}`);
@@ -42,7 +35,6 @@ export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths
     });
   }
 
-  // Thumbnail
   lines.push(section('\uD83C\uDFA8', 'THUMBNAIL'));
   const t = rec.thumbnail;
   lines.push(`  Layout: ${chalk.white.bold(t.layout.type)} ${chalk.dim('\u2014 ' + t.layout.description)}`);
@@ -60,7 +52,6 @@ export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths
 
   lines.push(`  Colors: bg ${chalk.hex(t.colors.background)(t.colors.background)} | accent ${chalk.hex(t.colors.accent)(t.colors.accent)} | text ${chalk.hex(t.colors.text)(t.colors.text)}`);
 
-  // Tags
   lines.push(section('\uD83C\uDFF7\uFE0F ', 'TAGS') + chalk.dim(` (${rec.tags.characterCount}/500 chars, ${Math.round(rec.tags.utilizationPercent)}%)`));
   if (rec.tags.primary.length > 0) {
     lines.push(`  Primary: ${rec.tags.primary.join(', ')}`);
@@ -78,7 +69,6 @@ export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths
     lines.push(`  Brand: ${rec.tags.brand.join(', ')}`);
   }
 
-  // Posting
   lines.push(section('\uD83D\uDCC5', 'POSTING'));
   lines.push(`  Best: ${chalk.white.bold(`${rec.posting.bestDay} ${rec.posting.bestTime}`)}`);
   if (rec.posting.alternativeTimes.length > 0) {
@@ -88,7 +78,6 @@ export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths
     lines.push(`  ${chalk.dim(rec.posting.reasoning)}`);
   }
 
-  // Prediction
   lines.push(section('\uD83D\uDCCA', 'PREDICTION'));
   const v = rec.prediction.expectedViewRange;
   const conf = rec.prediction.confidence;
@@ -101,13 +90,10 @@ export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths
     lines.push(`  ${chalk.red('\u2717')} ${risk}`);
   }
 
-  // Production Toolkit
   lines.push(section('\uD83C\uDFAC', 'PRODUCTION TOOLKIT'));
 
-  // Duration
   lines.push(`  Duration: ${chalk.white.bold(rec.production.optimalDuration)}`);
 
-  // Hook Script
   if (rec.production.hookScript && rec.production.hookScript.length > 0) {
     lines.push('');
     lines.push(`  ${chalk.bold.white('Hook Script (first 10-15s):')}`);
@@ -117,7 +103,6 @@ export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths
     }
   }
 
-  // Video Segments
   if (rec.production.segments && rec.production.segments.length > 0) {
     lines.push('');
     lines.push(`  ${chalk.bold.white('Video Segments:')}`);
@@ -130,7 +115,6 @@ export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths
     }
   }
 
-  // Shot List
   if (rec.production.shotList && rec.production.shotList.length > 0) {
     lines.push('');
     lines.push(`  ${chalk.bold.white('Shot List:')}`);
@@ -144,7 +128,6 @@ export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths
     }
   }
 
-  // Pinned Comment
   if (rec.production.pinnedComment) {
     lines.push('');
     lines.push(`  ${chalk.bold.white('Pinned Comment:')}`);
@@ -158,7 +141,6 @@ export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths
     lines.push(`  ${borderBottom}`);
   }
 
-  // SEO Description
   if (rec.production.seoDescription) {
     lines.push('');
     lines.push(`  ${chalk.bold.white('YouTube Description:')}`);
@@ -172,14 +154,12 @@ export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths
     lines.push(`  ${borderBottom}`);
   }
 
-  // End Screen Script
   if (rec.production.endScreenScript) {
     lines.push('');
     lines.push(`  ${chalk.bold.white('End Screen Script (last 20s):')}`);
     lines.push(`    ${chalk.white(rec.production.endScreenScript)}`);
   }
 
-  // Thumbnail images
   if (thumbnailPaths && thumbnailPaths.length > 0) {
     lines.push(section('\uD83D\uDDBC\uFE0F ', 'THUMBNAILS GENERATED'));
     for (const p of thumbnailPaths) {
@@ -187,7 +167,6 @@ export function formatRecommendation(rec: RecommendationResponse, thumbnailPaths
     }
   }
 
-  // Metadata footer
   lines.push('');
   lines.push(chalk.dim(`Generated: ${rec.metadata.generatedAt} | Model: ${rec.metadata.modelUsed} | Insights: ${rec.metadata.insightsVersion || 'none'}`));
 
@@ -225,7 +204,6 @@ export function formatIdeas(response: IdeaGenerationResponse): string {
     lines.push(`     ${chalk.dim(idea.whyItWorks)}`);
   }
 
-  // Metadata footer
   lines.push('');
   lines.push(chalk.dim(`Generated: ${response.metadata.generatedAt} | Model: ${response.metadata.modelUsed} | Insights: ${response.metadata.insightsVersion || 'none'}`));
 

@@ -94,7 +94,6 @@ async function main(): Promise<void> {
       process.exit(0);
     }
 
-    // Count unique channels
     const uniqueChannels = new Set(shorts.map((s) => s.channelId));
 
     log(`Found ${shorts.length} short(s) with thumbnails across ${uniqueChannels.size} channel(s).`, COLORS.cyan);
@@ -111,7 +110,6 @@ async function main(): Promise<void> {
       process.exit(0);
     }
 
-    // Delete files from Storage with concurrency limit
     log('\nDeleting thumbnail files from Storage...', COLORS.cyan);
     const { deleted, failed } = await deleteThumbnailFiles(shorts, async (storagePath) => {
       await bucket.file(storagePath).delete();
@@ -123,7 +121,6 @@ async function main(): Promise<void> {
       log(`  Failed to delete ${thumbnail.thumbnailStoragePath}: ${message}`, COLORS.red);
     }
 
-    // Batch-update Firestore documents to clear thumbnailStoragePath
     log('\nClearing thumbnailStoragePath in Firestore...', COLORS.cyan);
     const BATCH_SIZE = 500;
     let firestoreUpdated = 0;

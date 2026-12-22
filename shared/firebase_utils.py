@@ -14,7 +14,6 @@ from firebase_admin import credentials, firestore
 logger = logging.getLogger(__name__)
 
 
-# Global state for Firebase singleton
 _app: firebase_admin.App | None = None
 _db: firestore.Client | None = None
 _init_lock = threading.Lock()
@@ -55,12 +54,10 @@ def initialize_firebase_app(config, options: dict[str, Any] | None = None) -> fi
     """
     global _app, _db
 
-    # Fast path: already initialized
     if _app is not None:
         return _app
 
     with _init_lock:
-        # Double-check after acquiring lock
         if _app is not None:
             return _app
 

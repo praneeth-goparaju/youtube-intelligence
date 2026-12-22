@@ -7,7 +7,6 @@ from typing import Any
 
 from tqdm import tqdm
 
-# shared module path is set up by config.py (imported above)
 from shared.constants import ANALYSIS_TYPES
 
 from ..analyzers import ThumbnailAnalyzer, TitleDescriptionAnalyzer
@@ -16,7 +15,6 @@ from ..firebase_client import get_all_channels, get_unanalyzed_videos_paginated
 from ..gemini_client import GeminiAPIError, GeminiRateLimitError, GeminiResponseError
 from .progress import ProgressTracker
 
-# Default limit configurable via DEFAULT_VIDEO_LIMIT env var (default: 10000)
 DEFAULT_VIDEO_LIMIT = int(os.environ.get("DEFAULT_VIDEO_LIMIT", "10000"))
 
 
@@ -33,7 +31,6 @@ class BatchProcessor:
         self.analysis_type = analysis_type
         self.progress = ProgressTracker(analysis_type)
 
-        # Initialize appropriate analyzer
         analyzers = {
             "thumbnail": ThumbnailAnalyzer(),
             "title_description": TitleDescriptionAnalyzer(),
@@ -107,7 +104,6 @@ class BatchProcessor:
         Returns:
             Processing statistics
         """
-        # Get unanalyzed videos using pagination to avoid memory issues (A1 fix)
         effective_limit = limit or DEFAULT_VIDEO_LIMIT
         videos = get_unanalyzed_videos_paginated(channel_id, self.analysis_type, effective_limit)
 
@@ -131,7 +127,6 @@ class BatchProcessor:
             except GeminiRateLimitError as e:
                 logger.warning(f"Rate limit hit for {video_id}: {e}")
                 self.progress.record_failure()
-                # Extra delay on rate limit before continuing
                 time.sleep(config.REQUEST_DELAY * 4)
 
             except GeminiResponseError as e:
@@ -150,7 +145,6 @@ class BatchProcessor:
                 logger.error(f"Unexpected error processing {video_id}: {type(e).__name__}: {e}")
                 self.progress.record_failure()
 
-            # Rate limiting
             time.sleep(config.REQUEST_DELAY)
 
         stats = self.progress.get_stats()
@@ -179,7 +173,6 @@ class BatchProcessor:
         if self.analysis_type == "thumbnail":
             thumbnail_path = video.get("thumbnailStoragePath", "")
             if not thumbnail_path:
-                # Try to construct from video ID
                 thumbnails = video.get("thumbnails", {})
                 thumbnail_url = thumbnails.get("medium", thumbnails.get("default", ""))
                 if thumbnail_url:
@@ -215,7 +208,6 @@ def run_all_analysis(limit_per_channel: int | None = None) -> dict[str, Any]:
         processor = BatchProcessor(analysis_type)
         results[analysis_type] = processor.process_all_channels(limit=limit_per_channel)
 
-    # Print summary
     print(f"\n\n{'=' * 60}")
     print("  ANALYSIS COMPLETE - SUMMARY")
     print(f"{'=' * 60}")

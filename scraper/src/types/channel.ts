@@ -17,38 +17,30 @@ export interface ChannelsConfig {
 }
 
 export interface Channel {
-  // Identifiers
   channelId: string;
 
-  // Basic Info
   channelTitle: string;
   channelDescription: string;
   customUrl: string;
 
-  // Statistics
   subscriberCount: number | null;  // null if channel hides subscriber count
   videoCount: number;
   viewCount: number;
 
-  // Images
   thumbnailUrl: string;
   thumbnailStoragePath: string;
   bannerUrl: string | null;
 
-  // Metadata
   country: string | null;
   publishedAt: Timestamp;
 
-  // Categorization
   category: string;
   priority: number;
 
-  // Scraping Info
   sourceUrl: string;
   scrapedAt: Timestamp;
   lastUpdatedAt: Timestamp;
 
-  // Calculated (populated in Phase 3)
   avgViewsPerVideo?: number;
   avgEngagementRate?: number;
   uploadFrequency?: string;

@@ -42,11 +42,9 @@ def submit_batch(
     if not jsonl_path:
         raise ValueError("No JSONL file path provided")
 
-    # Validate user-provided job name format
     if job_name and not re.match(r"^[A-Za-z0-9_-]{1,128}$", job_name):
         raise ValueError("Invalid job name. Use alphanumeric, dash, underscore only (max 128 chars).")
 
-    # Generate display name with nonce to avoid timestamp collisions
     if job_name:
         display_name = job_name
     else:
@@ -59,22 +57,17 @@ def submit_batch(
     print(f"  Requests: {request_count}")
     print(f"  Model: {GEMINI_MODEL}")
 
-    # Upload JSONL file
     print("  Uploading JSONL file...")
     file_name = upload_jsonl_file(jsonl_path, display_name)
     print(f"  Uploaded as: {file_name}")
 
-    # Create batch job
     print("  Creating batch job...")
     job = create_batch_job(GEMINI_MODEL, file_name)
     print(f"  Job created: {job.name}")
     print(f"  State: {job.state}")
 
-    # Extract job ID for Firestore document key
-    # job.name format: "batches/abc123"
     job_id = job.name.replace("/", "_") if "/" in job.name else job.name
 
-    # Preserve the UTC string format used by existing Firestore createdAt ordering.
     job_record = {
         "jobName": job.name,
         "displayName": display_name,
@@ -93,8 +86,6 @@ def submit_batch(
     save_batch_job(job_id, job_record)
     print(f"  Tracked in Firestore: batch_jobs/{job_id}")
 
-    # Estimated cost (batch pricing is ~50% of standard)
-    # Rough estimate: ~$0.001 per request for text, ~$0.002 for vision
     if analysis_type == "thumbnail":
         cost_per_req = 0.002
     else:
@@ -126,11 +117,9 @@ def poll_and_update(
     interval = poll_interval or config.BATCH_POLL_INTERVAL
 
     if job_name:
-        # Poll specific job
         batch_job_name = job_name
         job_id = job_name.replace("/", "_") if "/" in job_name else job_name
     else:
-        # Find latest active job for this analysis type
         job_record = _find_active_job(analysis_type)
         if not job_record:
             print(f"No active batch job found for {analysis_type}")
@@ -142,15 +131,12 @@ def poll_and_update(
     print(f"  Analysis type: {analysis_type}")
     print(f"  Poll interval: {interval}s")
 
-    # Poll until complete
     job = poll_batch_job(batch_job_name, poll_interval=interval)
 
-    # Update Firestore
     state = _state_str(job.state)
     updates = {"state": state}
     if state == "JOB_STATE_SUCCEEDED":
         updates["completedAt"] = datetime.now(UTC).replace(tzinfo=None).isoformat()
-        # Store destination info for result import
         if job.dest:
             if hasattr(job.dest, "file_name") and job.dest.file_name:
                 updates["destFileName"] = job.dest.file_name
@@ -179,13 +165,11 @@ def poll_and_update(
 
 def _find_active_job(analysis_type: str) -> dict[str, Any] | None:
     """Find the latest non-terminal batch job for an analysis type."""
-    # Check for running jobs first
     for state in ("JOB_STATE_RUNNING", "JOB_STATE_PENDING", "JOB_STATE_QUEUED"):
         job = get_latest_batch_job(analysis_type, state=state)
         if job:
             return job
 
-    # Fall back to any job that doesn't have a completedAt
     job = get_latest_batch_job(analysis_type)
     if job and job.get("state") not in COMPLETED_STATES:
         return job

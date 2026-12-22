@@ -1,25 +1,16 @@
-/**
- * Firebase client for accessing Firestore insights data
- */
-
 import * as admin from 'firebase-admin';
 import type { Insights, ThumbnailInsights, TitleInsights, TimingInsights, ContentGapInsights } from './types';
 
-// Initialize Firebase Admin (only once)
 if (!admin.apps.length) {
   admin.initializeApp();
 }
 
 const db = admin.firestore();
 
-/**
- * Get all insights from Firestore
- */
 export async function getAllInsights(): Promise<Insights> {
   const insights: Insights = {};
 
   try {
-    // Fetch all insight documents in parallel
     const [thumbnails, titles, timing, contentGaps] = await Promise.all([
       getInsightDocument<ThumbnailInsights>('thumbnails'),
       getInsightDocument<TitleInsights>('titles'),
@@ -38,9 +29,6 @@ export async function getAllInsights(): Promise<Insights> {
   return insights;
 }
 
-/**
- * Get a specific insight document
- */
 async function getInsightDocument<T>(type: string): Promise<T | null> {
   try {
     const doc = await db.collection('insights').doc(type).get();
@@ -54,9 +42,6 @@ async function getInsightDocument<T>(type: string): Promise<T | null> {
   }
 }
 
-/**
- * Check if insights are available
- */
 export async function hasInsights(): Promise<boolean> {
   try {
     const snapshot = await db.collection('insights').limit(1).get();
@@ -66,9 +51,6 @@ export async function hasInsights(): Promise<boolean> {
   }
 }
 
-/**
- * Get insight metadata (for version tracking)
- */
 export async function getInsightsVersion(): Promise<string | null> {
   try {
     const doc = await db.collection('insights').doc('thumbnails').get();
@@ -82,10 +64,6 @@ export async function getInsightsVersion(): Promise<string | null> {
   }
 }
 
-// ============================================
-// Generations (auto-save history)
-// ============================================
-
 export interface GenerationDoc {
   type: 'ideas' | 'recommendation';
   request: Record<string, unknown>;
@@ -93,9 +71,6 @@ export interface GenerationDoc {
   savedAt: string;
 }
 
-/**
- * Save a generation document to Firestore
- */
 export async function saveGeneration(data: {
   type: 'ideas' | 'recommendation';
   request: Record<string, unknown>;

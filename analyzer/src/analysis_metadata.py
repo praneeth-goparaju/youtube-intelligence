@@ -19,7 +19,6 @@ def stamp_analysis_metadata(result: dict[str, Any]) -> dict[str, Any]:
     Sets analyzedAt (UTC ISO timestamp), modelUsed, and analysisVersion, then
     returns the same dict for convenience.
     """
-    # Preserve the existing UTC string representation stored in Firestore.
     result["analyzedAt"] = datetime.now(UTC).replace(tzinfo=None).isoformat()
     result["modelUsed"] = GEMINI_MODEL
     result["analysisVersion"] = BATCH_ANALYSIS_VERSION

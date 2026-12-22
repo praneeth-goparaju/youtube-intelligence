@@ -18,12 +18,10 @@ def run_batch_mode(args):
     phase = args.phase
     analysis_type = args.type
 
-    # Handle 'status' phase (no analysis type needed)
     if phase == "status":
         _show_batch_status()
         return
 
-    # For 'all' analysis type, run both sequentially
     if analysis_type == "all":
         for atype in ["thumbnail", "title_description"]:
             print(f"\n{'#' * 60}")
@@ -53,7 +51,6 @@ def _run_batch_loop(phase: str, analysis_type: str, args):
         result = _run_batch_phase_with_stats(analysis_type, loop_args)
 
         if result is None:
-            # No requests to process — all done
             break
 
         if not result.get("success"):
@@ -215,7 +212,6 @@ def _show_batch_status():
     print("  BATCH JOB STATUS")
     print("=" * 70)
 
-    # Show Firestore-tracked jobs
     jobs = list_all_batch_jobs(limit=20)
     if not jobs:
         print("\n  No batch jobs found in Firestore.")
@@ -224,7 +220,6 @@ def _show_batch_status():
         print(f"  {'-' * 35} {'-' * 20} {'-' * 25} {'-' * 10} {'-' * 8}")
         for job in jobs:
             name = job.get("jobName", job.get("id", "?"))
-            # Truncate long names
             if len(name) > 33:
                 name = "..." + name[-30:]
             atype = job.get("analysisType", "?")
@@ -233,7 +228,6 @@ def _show_batch_status():
             imported = "Yes" if job.get("importedAt") else "No"
             print(f"  {name:<35} {atype:<20} {state:<25} {str(count):<10} {imported}")
 
-    # Also check the API for any jobs not tracked
     print("\n  Checking Gemini API for active jobs...")
     try:
         api_jobs = list_api_jobs(limit=10)
@@ -272,16 +266,13 @@ def _print_config_summary(args):
 
     print("\n" + "-" * 60)
 
-    # Mode
     if args.mode == "batch":
         print("  Mode:            BATCH (50% cost savings)")
     else:
         print("  Mode:            SYNC (per-video API calls)")
 
-    # Analysis type
     print(f"  Analysis type:   {_get_type_description(args.type)}")
 
-    # Channel filter
     if args.channel:
         print(f"  Channel filter:  {args.channel}")
     else:
@@ -292,10 +283,8 @@ def _print_config_summary(args):
         except Exception:
             print("  Channels:        All channels")
 
-    # Model
     print(f"  Gemini model:    {config.GEMINI_MODEL}")
 
-    # Batch-specific info
     if args.mode == "batch":
         print(f"  Batch size:      {args.batch_size:,} max requests/job")
         phases = args.phase.upper()
@@ -320,7 +309,6 @@ def main():
     parser.add_argument("--channel", "-c", type=str, default=None, help="Process only this channel ID")
     parser.add_argument("--validate", action="store_true", help="Only validate configuration and connections")
 
-    # Batch mode arguments
     parser.add_argument(
         "--mode",
         "-m",
@@ -350,16 +338,13 @@ def main():
 
     args = parser.parse_args()
 
-    # Validate channel ID format if provided
     if args.channel:
-        # YouTube channel IDs start with UC and are 24 characters long
         if not args.channel.startswith("UC") or len(args.channel) != 24:
             print(f"\nError: Invalid channel ID format: {args.channel}")
             print("Channel IDs should start with 'UC' and be 24 characters long.")
             print("Example: UCxxxxxxxxxxxxxxxxxxxxxxx")
             sys.exit(1)
 
-    # Validate configuration
     print("\n" + "=" * 60)
     print("  YouTube Intelligence System - Phase 2: AI Analysis")
     print("=" * 60 + "\n")
@@ -371,17 +356,14 @@ def main():
     Config.load()
     print("Configuration OK")
 
-    # Initialize Firebase
     print("Initializing Firebase...")
     initialize_firebase()
     print("Firebase connected")
 
-    # For batch status, skip Gemini connection test (Config already loaded above)
     if args.mode == "batch" and args.phase == "status":
         _show_batch_status()
         return
 
-    # Test Gemini connection (skip for batch import phase — it just reads files)
     if not (args.mode == "batch" and args.phase == "import"):
         print("Testing Gemini API connection...")
         if not test_connection():
@@ -393,15 +375,12 @@ def main():
         print("\nValidation complete. All connections OK!")
         sys.exit(0)
 
-    # Config summary
     _print_config_summary(args)
 
     if args.mode == "batch":
         run_batch_mode(args)
     else:
-        # Sync mode (existing behavior)
         if args.channel:
-            # Process single channel
             if args.type == "all":
                 for analysis_type in ["thumbnail", "title_description"]:
                     print(f"\nProcessing {analysis_type} analysis for channel {args.channel}...")
@@ -414,7 +393,6 @@ def main():
                 stats = processor.process_channel(args.channel, limit=args.limit)
                 print(f"Completed: {stats['successful']} successful, {stats['failed']} failed")
         else:
-            # Process all channels
             if args.type == "all":
                 run_all_analysis(limit_per_channel=args.limit)
             else:

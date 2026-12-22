@@ -31,15 +31,12 @@ def extract_json_from_response(response_text: str) -> str:
     """
     text = response_text.strip()
 
-    # Remove a leading code fence and optional language label
     if text.startswith("```"):
         text = re.sub(r"^```\w*\s*", "", text, flags=re.IGNORECASE)
 
-    # Remove trailing fence if present
     if text.endswith("```"):
         text = text[:-3].strip()
 
-    # Final safety pass for accidental surrounding fences
     while text.startswith("```") and text.endswith("```"):
         text = text[3:-3].strip()
 

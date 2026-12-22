@@ -1,19 +1,11 @@
-/**
- * Gemini AI client for generating recommendations
- */
-
 import { ApiError, GoogleGenAI } from '@google/genai';
 import { defineSecret } from 'firebase-functions/params';
 import { generateGeminiJson } from './gemini-client';
 
-// Define the API key as a Firebase parameter (set via Firebase Console or CLI)
 export const geminiApiKey = defineSecret('GOOGLE_API_KEY');
 
 let client: GoogleGenAI | undefined;
 
-/**
- * Initialize Gemini client (lazy initialization)
- */
 function getClient(): GoogleGenAI {
   if (!client) {
     const apiKey = geminiApiKey.value();
@@ -25,13 +17,9 @@ function getClient(): GoogleGenAI {
   return client;
 }
 
-// Retry configuration
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 1000;
 
-/**
- * Delay helper
- */
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -50,13 +38,12 @@ export async function generateWithGemini(prompt: string): Promise<string> {
       lastError = error instanceof Error ? error : new Error(String(error));
       const errorMessage = lastError.message;
 
-      // Check if it's a rate limit error (429) - wait longer
       const isRateLimit = (error instanceof ApiError && error.status === 429) ||
         errorMessage.includes('429') || errorMessage.toLowerCase().includes('rate limit');
 
       if (attempt < MAX_RETRIES - 1) {
         const waitTime = isRateLimit
-          ? BASE_DELAY_MS * Math.pow(2, attempt) * 2  // Longer wait for rate limits
+          ? BASE_DELAY_MS * Math.pow(2, attempt) * 2
           : BASE_DELAY_MS * Math.pow(2, attempt);
 
         console.warn(`Gemini attempt ${attempt + 1} failed: ${errorMessage}. Retrying in ${waitTime}ms...`);

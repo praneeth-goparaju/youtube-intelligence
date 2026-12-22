@@ -111,10 +111,9 @@ def _resolve_refs(node: Any, defs: dict[str, Any]) -> Any:
     """Recursively resolve all $ref pointers by inlining from $defs."""
     if isinstance(node, dict):
         if "$ref" in node:
-            ref_path = node["$ref"]  # e.g. "#/$defs/ThumbnailScene"
+            ref_path = node["$ref"]
             ref_name = ref_path.split("/")[-1]
             resolved = defs.get(ref_name, {})
-            # Recursively resolve in case of nested refs
             return _resolve_refs(resolved, defs)
         return {k: _resolve_refs(v, defs) for k, v in node.items()}
     if isinstance(node, list):
@@ -140,7 +139,6 @@ def prepare_batch_requests(
     if analysis_type not in (ANALYSIS_TYPE_THUMBNAIL, ANALYSIS_TYPE_TITLE_DESCRIPTION):
         raise ValueError(f"Unknown analysis type: {analysis_type}")
 
-    # Get channels to process
     if channel_id:
         channel = get_channel(channel_id)
         if not channel:
@@ -149,7 +147,6 @@ def prepare_batch_requests(
     else:
         channels = get_all_channels()
 
-    # Create temp JSONL file
     timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     output_dir = os.path.join(config.PROJECT_ROOT, "data", "batch")
     os.makedirs(output_dir, exist_ok=True)
@@ -179,7 +176,6 @@ def prepare_batch_requests(
             videos = get_all_channel_videos_for_batch(ch_id)
             video_ids = [v["id"] for v in videos]
 
-            # Batch check all analysis docs in one RPC instead of per-video
             analyzed_set = get_analyzed_video_ids(ch_id, analysis_type, video_ids)
 
             ch_needs = 0
@@ -224,7 +220,6 @@ def prepare_batch_requests(
     print(f"    Output file:       {jsonl_path}")
 
     if request_count == 0:
-        # Clean up empty file
         os.remove(jsonl_path)
         print("  No requests to process — all videos already analyzed.")
         return "", 0

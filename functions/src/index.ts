@@ -1,9 +1,3 @@
-/**
- * YouTube Intelligence System - Firebase Functions
- *
- * Provides HTTP and callable endpoints for the Recommendation API
- */
-
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { setGlobalOptions } from 'firebase-functions/v2';
 import { defineSecret, defineString } from 'firebase-functions/params';
@@ -16,40 +10,28 @@ import {
 import { saveGeneration as saveGen, listGenerations as listGens } from './firebase';
 import type { RecommendationResponse, IdeaGenerationResponse } from './types';
 
-// Set global options for all functions
 setGlobalOptions({
   region: 'us-central1',
   memory: '1GiB',
   timeoutSeconds: 60,
 });
 
-// API key for authentication (set via Firebase Console or CLI)
 const apiKeyParam = defineSecret('RECOMMEND_API_KEY');
 
-// Allowed origins for CORS (comma-separated list)
 const allowedOriginsParam = defineString('ALLOWED_ORIGINS', {
   description: 'Comma-separated list of allowed origins for CORS',
   default: '',
 });
 
-// Rate limiting configuration (distributed via Firestore)
-const RATE_LIMIT_MAX = 100; // requests per window
-const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const RATE_LIMIT_MAX = 100;
+const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 const RATE_LIMIT: RateLimitConfig = { max: RATE_LIMIT_MAX, windowMs: RATE_LIMIT_WINDOW_MS };
 
-/** Read the configured API key at request time (Firebase params resolve at runtime). */
 const getApiKey = (): string => apiKeyParam.value();
 
-/**
- * Get allowed origins for CORS from the configured ALLOWED_ORIGINS param.
- */
 function getAllowedOrigins(): string[] | boolean {
   return parseAllowedOrigins(allowedOriginsParam.value());
 }
-
-// ============================================
-// HTTP Endpoint (REST API)
-// ============================================
 
 /**
  * HTTP endpoint for generating recommendations
@@ -66,7 +48,7 @@ function getAllowedOrigins(): string[] | boolean {
  */
 export const recommend = onRequest(
   {
-    cors: getAllowedOrigins(),  // Restricted CORS - configure ALLOWED_ORIGINS
+    cors: getAllowedOrigins(),
     secrets: [apiKeyParam, geminiApiKey],
   },
   withHttpGuards({ method: 'POST', getApiKey, rateLimit: RATE_LIMIT }, async (req, res) => {
@@ -89,10 +71,6 @@ export const recommend = onRequest(
     }
   })
 );
-
-// ============================================
-// Callable Function (Firebase SDK)
-// ============================================
 
 /**
  * Callable function for generating recommendations
@@ -122,10 +100,6 @@ export const getRecommendation = onCall<unknown, Promise<RecommendationResponse>
     }
   }
 );
-
-// ============================================
-// Ideas HTTP Endpoint
-// ============================================
 
 /**
  * HTTP endpoint for generating video ideas
@@ -159,13 +133,6 @@ export const ideas = onRequest(
   })
 );
 
-// ============================================
-// Ideas Callable Function
-// ============================================
-
-/**
- * Callable function for generating video ideas
- */
 export const getIdeas = onCall<unknown, Promise<IdeaGenerationResponse>>(
   { secrets: [geminiApiKey] },
   async (request) => {
@@ -185,10 +152,6 @@ export const getIdeas = onCall<unknown, Promise<IdeaGenerationResponse>>(
     }
   }
 );
-
-// ============================================
-// Generations Endpoints (auto-save history)
-// ============================================
 
 /**
  * POST /generationsSave
@@ -241,10 +204,6 @@ export const generationsList = onRequest(
   })
 );
 
-// ============================================
-// Health Check Endpoint
-// ============================================
-
 /**
  * Health check endpoint
  *
@@ -257,7 +216,6 @@ export const health = onRequest(async (req, res) => {
   }
 
   try {
-    // Basic health check
     const status = {
       status: 'ok',
       timestamp: new Date().toISOString(),
@@ -272,10 +230,6 @@ export const health = onRequest(async (req, res) => {
     });
   }
 });
-
-// ============================================
-// Re-export types for consumers
-// ============================================
 
 export type {
   RecommendationRequest,

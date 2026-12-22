@@ -1,11 +1,3 @@
-/**
- * Recommendation Engine
- * Generates video recommendations based on insights and AI.
- *
- * Core logic (context building, prompt generation, template fallbacks) is
- * in recommendation-core.ts so it can be shared with the CLI.
- */
-
 import type {
   RecommendationRequest,
   RecommendationResponse,
@@ -30,9 +22,6 @@ import {
   getPostingRecommendation,
 } from './recommendation-core';
 
-/**
- * Main recommendation engine class
- */
 export class RecommendationEngine {
   private insights: Insights = {};
   private insightsVersion: string | null = null;
@@ -43,9 +32,6 @@ export class RecommendationEngine {
     return Object.keys(this.insights).length > 0;
   }
 
-  /**
-   * Generate a complete recommendation
-   */
   async generateRecommendation(request: RecommendationRequest): Promise<RecommendationResponse> {
     const { topic, type = 'recipe', angle, audience = 'Telugu audience' } = request;
 
@@ -55,11 +41,9 @@ export class RecommendationEngine {
     let fallbackUsed = false;
 
     try {
-      // Try AI generation first
       if (hasInsightsData) {
         recommendation = await this.generateWithAI(topic, type, angle, audience);
       } else {
-        // No insights, use template-based generation
         console.log('No insights available, using template-based generation');
         recommendation = generateFromTemplates(topic, type, angle, audience, this.insights, this.insightsVersion);
         fallbackUsed = true;
@@ -70,10 +54,8 @@ export class RecommendationEngine {
       fallbackUsed = true;
     }
 
-    // Add posting recommendation from insights if available
     recommendation.posting = getPostingRecommendation(this.insights);
 
-    // Add metadata
     recommendation.metadata = {
       generatedAt: new Date().toISOString(),
       modelUsed: fallbackUsed ? 'template' : GEMINI_MODEL,
@@ -84,9 +66,6 @@ export class RecommendationEngine {
     return recommendation;
   }
 
-  /**
-   * Generate data-backed video ideas
-   */
   async generateIdeas(type?: ContentType): Promise<IdeaGenerationResponse> {
     const hasInsightsData = await this.loadInsights();
 
@@ -120,9 +99,6 @@ export class RecommendationEngine {
     };
   }
 
-  /**
-   * Generate recommendation using Gemini AI
-   */
   private async generateWithAI(
     topic: string,
     type: ContentType,

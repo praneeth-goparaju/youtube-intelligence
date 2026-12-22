@@ -11,7 +11,6 @@ import {
 } from '../utils/helpers.js';
 import { config } from '../config.js';
 
-// Retry configuration from centralized config
 const API_MAX_RETRIES = config.scraper.maxRetries;
 const API_BASE_DELAY_MS = config.scraper.retryDelayMs;
 
@@ -154,7 +153,6 @@ export function calculateVideoMetrics(
     commentRatio: video.viewCount > 0
       ? (video.commentCount / video.viewCount) * 100
       : 0,
-    // viewsPerSubscriber is 0 if subscriber count is hidden (null) or zero
     viewsPerSubscriber: (subscriberCount !== null && subscriberCount > 0)
       ? video.viewCount / subscriberCount
       : 0,
@@ -202,60 +200,45 @@ export function transformVideoData(
   );
 
   return {
-    // Identifiers
     videoId: data.id,
     channelId,
 
-    // Basic Info
     title: data.snippet.title,
     description: data.snippet.description,
     publishedAt: Timestamp.fromDate(publishedAt),
 
-    // Thumbnails
     thumbnails,
 
-    // Duration
     duration: data.contentDetails.duration,
     durationSeconds,
 
-    // Statistics
     viewCount,
     likeCount,
     commentCount,
 
-    // Tags
     tags,
 
-    // Metadata
     categoryId: data.snippet.categoryId,
     categoryName: VIDEO_CATEGORIES[data.snippet.categoryId] || 'Unknown',
     defaultLanguage: data.snippet.defaultLanguage || null,
     defaultAudioLanguage: data.snippet.defaultAudioLanguage || null,
     madeForKids: data.status?.madeForKids || false,
 
-    // Content Details
     definition: data.contentDetails.definition,
     caption: data.contentDetails.caption === 'true',
     licensedContent: data.contentDetails.licensedContent,
 
-    // Topic Details
     topicCategories: data.topicDetails?.topicCategories || [],
 
-    // Derived Fields
     isShort: isShortVideoDetailed({ durationSeconds, title: data.snippet.title, description: data.snippet.description, publishedAt, videoId: data.id }).isShort,
     videoUrl: `https://www.youtube.com/watch?v=${data.id}`,
 
-    // Scraping Info
     scrapedAt: Timestamp.now(),
 
-    // Calculated Metrics
     calculated,
   };
 }
 
-/**
- * Get thumbnail URL for specified quality
- */
 export function getThumbnailUrl(videoId: string, quality: string = 'mqdefault'): string {
   return `https://img.youtube.com/vi/${videoId}/${quality}.jpg`;
 }

@@ -1,5 +1,4 @@
-# Prompts for AI analysis
-from .. import config as _config  # noqa: F401  (puts the repository root, and so shared/, on sys.path)
+from .. import config as _config  # noqa: F401
 from .thumbnail_prompt import (
     THUMBNAIL_SYSTEM_INSTRUCTION,
     THUMBNAIL_USER_PROMPT,
@@ -9,7 +8,6 @@ from .title_description_prompt import (
     TITLE_DESC_USER_PROMPT,
 )
 
-# Max description length to avoid token limits (shared between sync and batch)
 MAX_DESCRIPTION_LENGTH = 10000
 
 

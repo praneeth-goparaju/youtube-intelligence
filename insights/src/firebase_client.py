@@ -14,7 +14,6 @@ from .config import config
 
 logger = logging.getLogger(__name__)
 
-# Legacy fallback type for channels analyzed before title_description was introduced
 _LEGACY_TITLE_TYPE = "title"
 
 
@@ -110,14 +109,12 @@ def _batch_get_analyses_for_channel(
     db = get_db()
     channel_ref = db.collection("channels").document(channel_id)
 
-    # Build all document references
     refs = []
     for video_id in video_ids:
         video_ref = channel_ref.collection("videos").document(video_id)
         for atype in analysis_types:
             refs.append(video_ref.collection("analysis").document(atype))
 
-    # Fetch in batches
     results: dict[str, dict[str, Any]] = {}
     for i in range(0, len(refs), batch_size):
         batch_refs = refs[i : i + batch_size]
@@ -126,7 +123,6 @@ def _batch_get_analyses_for_channel(
         for snapshot in snapshots:
             if not snapshot.exists:
                 continue
-            # Path: channels/{channelId}/videos/{videoId}/analysis/{type}
             a_type = snapshot.reference.id
             vid_id = snapshot.reference.parent.parent.id
 
@@ -183,7 +179,6 @@ def get_all_videos_with_analyses(channel_id: str | None = None) -> list[dict[str
         video_ids = [v["id"] for v in videos]
         video_map = {v["id"]: v for v in videos}
 
-        # Batch fetch all analyses (include legacy 'title' as fallback)
         analyses = _batch_get_analyses_for_channel(
             channel_id, video_ids, [ANALYSIS_TYPE_TITLE_DESCRIPTION, _LEGACY_TITLE_TYPE, ANALYSIS_TYPE_THUMBNAIL]
         )
@@ -192,19 +187,16 @@ def get_all_videos_with_analyses(channel_id: str | None = None) -> list[dict[str
         for video_id in video_ids:
             video_analyses = analyses.get(video_id, {})
 
-            # Title/description analysis (required — provides content type)
             title_analysis = video_analyses.get(ANALYSIS_TYPE_TITLE_DESCRIPTION)
             if not title_analysis:
                 title_analysis = video_analyses.get(_LEGACY_TITLE_TYPE)
 
             if not title_analysis:
                 skipped_no_analysis += 1
-                continue  # Skip videos without title analysis
+                continue
 
             thumbnail_analysis = video_analyses.get(ANALYSIS_TYPE_THUMBNAIL)
 
-            # Older analyses were written before the allowed values reached Gemini: map unlisted answers
-            # to "other" so each field keeps a small, comparable set of categories.
             normalize_analysis(title_analysis, ANALYSIS_TYPE_TITLE_DESCRIPTION, map_unknown=True)
             if thumbnail_analysis:
                 normalize_analysis(thumbnail_analysis, ANALYSIS_TYPE_THUMBNAIL, map_unknown=True)

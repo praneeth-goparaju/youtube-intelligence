@@ -1,27 +1,13 @@
-/**
- * Type definitions for the Recommendation API
- */
-
-// ============================================
-// Request Types
-// ============================================
-
 export interface RecommendationRequest {
   /** Video topic (required) */
   topic: string;
-  /** Content type */
   type?: ContentType;
   /** Unique positioning angle */
   angle?: string;
-  /** Target audience */
   audience?: string;
 }
 
 export type ContentType = 'recipe' | 'vlog' | 'tutorial' | 'review' | 'challenge';
-
-// ============================================
-// Response Types
-// ============================================
 
 export interface RecommendationResponse {
   titles: TitleRecommendations;
@@ -173,10 +159,6 @@ export interface ResponseMetadata {
   fallbackUsed: boolean;
 }
 
-// ============================================
-// Insights Types (from Firestore)
-// ============================================
-
 export interface Insights {
   thumbnails?: ThumbnailInsights;
   titles?: TitleInsights;
@@ -297,10 +279,6 @@ export interface FormatPerformance {
   count: number;
   usagePercent: number;
 }
-
-// ============================================
-// Idea Generation Types
-// ============================================
 
 export interface VideoIdea {
   topic: string;

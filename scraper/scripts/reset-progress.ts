@@ -48,7 +48,6 @@ async function deleteAllProgress(): Promise<number> {
     return 0;
   }
 
-  // Firestore batches limited to 500 operations
   const BATCH_LIMIT = 500;
   const docs = snapshot.docs;
   for (let i = 0; i < docs.length; i += BATCH_LIMIT) {

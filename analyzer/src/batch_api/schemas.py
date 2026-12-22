@@ -19,10 +19,6 @@ use plain str (comma-separated) to minimize states. Nested List[Object] types
 
 from pydantic import BaseModel
 
-# =============================================================================
-# Thumbnail Analysis Schema
-# =============================================================================
-
 
 class ThumbnailScene(BaseModel):
     settingType: str
@@ -209,22 +205,10 @@ class ThumbnailAnalysisSchema(BaseModel):
     technicalQuality: ThumbnailTechnicalQuality
 
 
-# =============================================================================
-# Title + Description Analysis Schema (Gemini-only semantic fields)
-#
-# Deterministic fields (character counts, emoji detection, link patterns,
-# hashtags, timestamps, CTAs, monetization signals, formatting) are computed
-# locally by local_text_features.py and merged into the final analysis doc.
-# This reduces schema size by ~5-6K chars, freeing room for future fields.
-#
 # Key state-reduction decisions:
 # - List[TitleSegment] removed (nested object array = state explosion)
 # - List[TitleKeywordEntry] removed (nested object array = state explosion)
 # - Freeform word lists use str (comma-separated) instead of List[str]
-# - languages/scripts removed (computed locally), no more List[str]
-# - TitleFormatting removed entirely (all deterministic)
-# - DescTimestamps, DescHashtags, DescLinks, DescMonetization removed (deterministic)
-# =============================================================================
 
 
 class TitleStructure(BaseModel):
@@ -309,9 +293,6 @@ class TitleContentSignals(BaseModel):
     hasBrandMention: bool
     brandMentioned: str
     brandPosition: str
-
-
-# Description sub-schemas (Gemini-only semantic fields)
 
 
 class DescStructure(BaseModel):

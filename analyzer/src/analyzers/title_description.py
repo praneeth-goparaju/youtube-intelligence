@@ -37,17 +37,14 @@ class TitleDescriptionAnalyzer:
             Analysis results, or None when the video is already analyzed or has no title.
             Operational failures are raised to the caller.
         """
-        # Check if already analyzed
         if not force and has_analysis(channel_id, video_id, self.ANALYSIS_TYPE):
             return None
 
         if not title or not title.strip():
             return None
 
-        # Build combined input text (shared with batch mode)
         input_text = build_title_description_input(title, description)
 
-        # Analyze with Gemini (single API call, uses response_schema when available)
         gemini_result = analyze_text(
             None,
             input_text,
@@ -57,17 +54,14 @@ class TitleDescriptionAnalyzer:
         if not gemini_result:
             raise GeminiResponseError(f"Empty result from Gemini for {video_id}")
 
-        # Compute local (deterministic) features and merge with Gemini output
         local_result = extract_local_features(title, description)
         result = deep_merge(gemini_result, local_result)
 
-        # Add provenance metadata (single-sourced version, no hardcoded string)
         normalize_allowed_values(result, self.ANALYSIS_TYPE)
         stamp_analysis_metadata(result)
         result["rawTitle"] = title
         result["hasDescription"] = bool(description and description.strip())
 
-        # Save to Firestore
         save_analysis(channel_id, video_id, self.ANALYSIS_TYPE, result)
 
         return result

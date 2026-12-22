@@ -48,7 +48,6 @@ async function askConfirmation(message: string): Promise<boolean> {
   });
 }
 
-/** Real channel IDs match UC + 22 characters */
 const CHANNEL_ID_PATTERN = /^UC.{22}$/;
 
 async function main(): Promise<void> {
@@ -67,7 +66,6 @@ async function main(): Promise<void> {
       process.exit(0);
     }
 
-    // Identify entries whose doc ID doesn't look like a real channel ID
     const unresolved: Array<{ id: string; data: any }> = [];
     for (const doc of snapshot.docs) {
       if (!CHANNEL_ID_PATTERN.test(doc.id)) {
@@ -106,7 +104,6 @@ async function main(): Promise<void> {
 
     log('\nMigrating...', COLORS.cyan);
 
-    // Process in batches of 250 (each entry = 1 create + 1 delete = 2 ops, max 500 per batch)
     const BATCH_SIZE = 250;
     let migrated = 0;
 
@@ -122,7 +119,6 @@ async function main(): Promise<void> {
         const firstSeenAt = entry.data.startedAt || now;
         const lastAttemptAt = entry.data.lastProcessedAt || now;
 
-        // Create in unresolved_channels
         const newRef = db.collection('unresolved_channels').doc(entry.id);
         batch.set(newRef, {
           id: entry.id,
@@ -133,7 +129,6 @@ async function main(): Promise<void> {
           lastAttemptAt,
         });
 
-        // Delete from scrape_progress
         const oldRef = db.collection('scrape_progress').doc(entry.id);
         batch.delete(oldRef);
       }

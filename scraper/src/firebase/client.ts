@@ -7,9 +7,6 @@ let app: App | null = null;
 let db: Firestore | null = null;
 let storage: Storage | null = null;
 
-/**
- * Initialize Firebase Admin SDK
- */
 export function initializeFirebase(): App {
   if (getApps().length > 0) {
     app = getApps()[0];
@@ -28,9 +25,6 @@ export function initializeFirebase(): App {
   return app;
 }
 
-/**
- * Get Firestore instance
- */
 export function getDb(): Firestore {
   if (!db) {
     if (!app) {
@@ -41,9 +35,6 @@ export function getDb(): Firestore {
   return db;
 }
 
-/**
- * Get Storage instance
- */
 export function getStorageInstance(): Storage {
   if (!storage) {
     if (!app) {
@@ -54,20 +45,13 @@ export function getStorageInstance(): Storage {
   return storage;
 }
 
-/**
- * Get the storage bucket
- */
 export function getBucket() {
   return getStorageInstance().bucket();
 }
 
-/**
- * Test Firebase connection
- */
 export async function testFirebaseConnection(): Promise<boolean> {
   try {
     const firestore = getDb();
-    // Try to read a document (will create collection if doesn't exist)
     await firestore.collection('_test').doc('connection').get();
     return true;
   } catch (error) {

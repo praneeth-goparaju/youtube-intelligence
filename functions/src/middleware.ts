@@ -1,14 +1,3 @@
-/**
- * Shared HTTP middleware for the Recommendation API.
- *
- * Centralizes the cross-cutting concerns every public HTTP endpoint needs —
- * method enforcement, API-key authentication, and distributed rate limiting —
- * so that each endpoint applies them identically and none can accidentally
- * omit a security check. The pure helpers (timing-safe comparison, bearer
- * extraction, key validation, origin parsing) are exported independently so
- * they can be unit tested without a Functions runtime.
- */
-
 import { createHash, timingSafeEqual } from 'crypto';
 import { HttpsError } from 'firebase-functions/v2/https';
 import type { Request, CallableRequest } from 'firebase-functions/v2/https';
@@ -60,7 +49,6 @@ function extractBearerKey(authHeader: string | undefined): string {
  * is constant-time to avoid leaking the key via response timing.
  */
 export function validateApiKey(authHeader: string | undefined, configuredKey: string): boolean {
-  // Reject all requests if the API key is not configured.
   if (!configuredKey) {
     console.error('RECOMMEND_API_KEY not configured. All API requests will be rejected.');
     return false;
@@ -90,7 +78,6 @@ export function validateApiKey(authHeader: string | undefined, configuredKey: st
  */
 export function parseAllowedOrigins(originsStr: string): string[] | false {
   if (!originsStr) {
-    // If no origins configured, deny all cross-origin requests in production.
     return false;
   }
   const origins = originsStr.split(',').map((o) => o.trim()).filter((o) => o.length > 0);

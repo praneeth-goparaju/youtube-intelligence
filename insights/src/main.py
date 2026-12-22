@@ -22,7 +22,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-# Add shared module to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import numpy as np
@@ -114,17 +113,14 @@ def remove_outliers(
     """
     original_count = len(videos)
 
-    # Filter by minimum subscribers
     filtered = [v for v in videos if (v.get("channel", {}).get("subscriberCount") or 0) >= min_subscribers]
     removed_low_sub = original_count - len(filtered)
 
-    # Winsorize VPS at cap_percentile
     if filtered:
         vps_values = [get_vps_fn(v) for v in filtered]
         cap = float(np.percentile(vps_values, cap_percentile))
         winsorized_count = sum(1 for vps in vps_values if vps > cap)
 
-        # Cap VPS on copies to avoid mutating original video objects
         for i, (v, vps) in enumerate(zip(filtered, vps_values, strict=True)):
             calculated = v.get("video", {}).get("calculated", {})
             if vps > cap:
@@ -263,7 +259,6 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
     vps_values = [get_views_per_subscriber(v) for v in all_videos]
     avg_vps = float(np.mean(vps_values)) if vps_values else 0
 
-    # Compute recency weights (top_videos is a subset — reuse weights by identity)
     all_weights = _compute_recency_weights(all_videos)
     weight_by_id = {id(v): w for v, w in zip(all_videos, all_weights, strict=True)}
     top_weights = [weight_by_id[id(v)] for v in top_videos]
@@ -280,7 +275,6 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
         },
     }
 
-    # Thumbnail profile (only for videos that have thumbnail analysis)
     all_thumb = [v["thumbnail_analysis"] for v in all_videos if v.get("thumbnail_analysis")]
     top_thumb = [v["thumbnail_analysis"] for v in top_videos if v.get("thumbnail_analysis")]
     all_thumb_w = _align_weights(all_videos, all_weights, lambda v: v.get("thumbnail_analysis"))
@@ -292,7 +286,6 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
             "features": compute_feature_profile(all_thumb, top_thumb, all_thumb_w, top_thumb_w),
         }
 
-    # Title profile
     all_title = [v["title_analysis"] for v in all_videos if v.get("title_analysis")]
     top_title = [v["title_analysis"] for v in top_videos if v.get("title_analysis")]
     all_title_w = _align_weights(all_videos, all_weights, lambda v: v.get("title_analysis"))
@@ -304,7 +297,6 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
             "features": compute_feature_profile(all_title, top_title, all_title_w, top_title_w),
         }
 
-    # Description profile (extracted from title_description analysis)
     all_desc = [
         desc
         for v in all_videos
@@ -329,10 +321,8 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
             "features": compute_feature_profile(all_desc, top_desc, all_desc_w, top_desc_w),
         }
 
-    # Timing profile
     profile["timing"] = compute_timing_profile(all_videos, get_views_per_subscriber)
 
-    # Feature correlations (thumbnail boolean features)
     if all_thumb and len(all_thumb) >= 30:
         profile["featureCorrelations"] = {
             "thumbnail": compute_feature_correlations(all_thumb, top_thumb),
@@ -340,7 +330,6 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
         if all_title and len(all_title) >= 30:
             profile["featureCorrelations"]["title"] = compute_feature_correlations(all_title, top_title)
 
-    # Engagement profile (split by engagementRate instead of VPS)
     _, eng_top_videos, eng_threshold = split_top_performers(videos, metric_fn=get_engagement_rate)
 
     if eng_top_videos:
@@ -413,7 +402,6 @@ def main():
         print("  MODE: Dry run" + (f" (channel: {args.channel})" if args.channel else ""))
     print("=" * 60 + "\n")
 
-    # Initialize
     print("Initializing Firebase...")
     initialize_firebase()
     print("Connected\n")
@@ -427,7 +415,6 @@ def main():
         print(f"\nRecommender bridge rebuilt from {len(profiles)} saved profiles.")
         return
 
-    # Load data
     if args.channel:
         print(f"Loading videos for channel {args.channel}...")
     else:
@@ -439,7 +426,6 @@ def main():
         print("\nNo analyzed videos found. Run Phase 2 first.")
         sys.exit(1)
 
-    # Remove outliers
     print("\nRemoving outliers...")
     videos, outlier_stats = remove_outliers(videos, get_views_per_subscriber)
     print(
@@ -452,7 +438,6 @@ def main():
         print("No videos remain after filtering. Existing insights were preserved.")
         sys.exit(1)
 
-    # Group by content type
     groups = group_by_content_type(videos)
     print(f"\n  Found {len(groups)} content types:")
     for ct, vids in sorted(groups.items(), key=lambda x: -len(x[1])):
@@ -462,7 +447,6 @@ def main():
 
     generated_profiles = {}
 
-    # Generate per-content-type profiles
     if args.type in ["all", "profiles", "bridge"]:
         print("\nGenerating content type profiles...")
 
@@ -474,7 +458,6 @@ def main():
             print(f"\n  Profiling '{content_type}' ({len(type_videos)} videos)...")
             profile = generate_content_type_profile(content_type, type_videos)
 
-            # Save to file first (for debugging), then Firestore
             doc_name = content_type
             if args.type != "bridge":
                 save_to_file(doc_name, profile)
@@ -484,7 +467,6 @@ def main():
 
             generated_profiles[doc_name] = profile
 
-    # Generate content gaps
     gap_report = None
     if args.type in ["all", "gaps", "bridge"]:
         print("\nGenerating content gap analysis...")
@@ -500,12 +482,10 @@ def main():
 
         save_to_file("contentGaps", gap_report)
 
-    # Generate recommender bridge documents
     if args.type in ["all", "bridge", "gaps"]:
         print("\nGenerating recommender bridge documents...")
         save_bridge_documents(generated_profiles, gap_report, dry_run)
 
-    # Generate summary
     summary = {
         "generatedAt": datetime.now(UTC).isoformat(),
         "totalVideos": len(videos),
@@ -524,7 +504,6 @@ def main():
         print("\n    Saved summary to Firestore: insights/summary")
     save_to_file("summary", summary)
 
-    # Print summary
     print("\n" + "=" * 60)
     print("  Insights Generation Complete!")
     print("=" * 60)

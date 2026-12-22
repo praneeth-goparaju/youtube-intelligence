@@ -5,7 +5,6 @@ import os
 import sys
 from pathlib import Path
 
-# Add shared module to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from shared.config import BaseGeminiConfig, get_env, load_env_file
@@ -23,7 +22,6 @@ def setup_logging(level: int = logging.INFO) -> logging.Logger:
     """
     logger = logging.getLogger("analyzer")
 
-    # Avoid adding handlers multiple times
     if not logger.handlers:
         handler = logging.StreamHandler()
         formatter = logging.Formatter(
@@ -36,10 +34,8 @@ def setup_logging(level: int = logging.INFO) -> logging.Logger:
     return logger
 
 
-# Initialize logger
 logger = setup_logging()
 
-# Load .env from project root
 PROJECT_ROOT = load_env_file(__file__)
 
 
@@ -53,21 +49,17 @@ class Config(BaseGeminiConfig):
 
     _loaded: bool = False
 
-    # Gemini model selection (semantic config, not a credential)
-    GEMINI_MODEL: str = GEMINI_MODEL  # Use shared constant
+    GEMINI_MODEL: str = GEMINI_MODEL
 
-    # Processing settings
     BATCH_SIZE: int = 10
     MAX_RETRIES: int = 3
     RETRY_DELAY: float = 1.0
-    REQUEST_DELAY: float = 0.5  # Delay between API requests
+    REQUEST_DELAY: float = 0.5
 
-    # Batch API settings
     GCS_BUCKET_URI: str = ""
     BATCH_POLL_INTERVAL: int = 60
     BATCH_MAX_REQUESTS: int = 680  # Tier 1 enqueued token limit (~3M / ~4.4K tokens per request)
 
-    # Paths
     PROJECT_ROOT: Path = PROJECT_ROOT
 
     @classmethod
@@ -76,8 +68,6 @@ class Config(BaseGeminiConfig):
         if cls._loaded:
             return
 
-        # Loads GOOGLE_API_KEY and all FIREBASE_* fields (private-key newlines
-        # normalized) from the shared base config.
         cls.load_gemini_config()
         cls.BATCH_SIZE = int(get_env("BATCH_SIZE", False, "10"))
         cls.GCS_BUCKET_URI = f"gs://{cls.FIREBASE_STORAGE_BUCKET}"
