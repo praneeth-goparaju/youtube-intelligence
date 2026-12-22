@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
+from scipy.stats import fisher_exact
 
 # Metadata fields to skip during profiling
 SKIP_FIELDS = {
@@ -46,6 +47,9 @@ def _safe_key(key: str) -> str:
 def compute_confidence(sample_size: int) -> str:
     """Classify statistical confidence based on sample size.
 
+    Profiles pass the size of the smaller group, the top 10%, because that group limits how much a
+    comparison can show: a 30-video content type has only about 3 top videos.
+
     Returns:
         'low' (<10), 'medium' (10-50), 'high' (50+)
     """
@@ -56,13 +60,38 @@ def compute_confidence(sample_size: int) -> str:
     return "high"
 
 
-def is_significant(all_rate: float, top_rate: float, threshold: float = 0.05) -> bool:
-    """Check if the difference between all and top10 rates is significant.
+def is_significant(
+    all_rate: float,
+    top_rate: float,
+    all_count: int,
+    top_count: int,
+    alpha: float = 0.05,
+    min_difference: float = 0.05,
+) -> bool:
+    """Check whether the top group's rate really differs from the rest of the group.
 
-    Uses a simple absolute difference threshold — if the top10 rate differs
-    from the all rate by more than the threshold, the difference is significant.
+    The top 10% is part of the whole group, so it is compared with the remaining videos using Fisher's
+    exact test, which stays valid for the small top groups that most content types have. The rate gap
+    must also exceed ``min_difference`` so that tiny but certain differences in large groups are ignored.
     """
-    return abs(top_rate - all_rate) > threshold
+    top_hits = round(top_rate * top_count)
+    return _differs_from_rest(
+        round(all_rate * all_count) - top_hits, all_count, top_hits, top_count, alpha, min_difference
+    )
+
+
+def _differs_from_rest(
+    rest_hits: int, all_count: int, top_hits: int, top_count: int, alpha: float = 0.05, min_difference: float = 0.05
+) -> bool:
+    rest_count = all_count - top_count
+    if top_count <= 0 or rest_count <= 0:
+        return False
+    rest_hits = min(max(rest_hits, 0), rest_count)
+    all_rate = (rest_hits + top_hits) / all_count
+    if abs(top_hits / top_count - all_rate) <= min_difference:
+        return False
+    _, p_value = fisher_exact([[top_hits, top_count - top_hits], [rest_hits, rest_count - rest_hits]])
+    return bool(p_value < alpha)
 
 
 def compute_recency_weight(published_at: str | datetime, half_life_days: float = 365.0) -> float:
@@ -376,13 +405,13 @@ def _compute_stats(
 
 def _bool_stats(all_vals: list[bool], top_vals: list[bool]) -> dict:
     """Boolean feature: rate of True in all vs top 10%."""
-    all_rate = sum(1 for v in all_vals if v) / len(all_vals) if all_vals else 0
-    top_rate = sum(1 for v in top_vals if v) / len(top_vals) if top_vals else 0
+    all_hits = sum(1 for v in all_vals if v)
+    top_hits = sum(1 for v in top_vals if v)
     return {
-        "all": round(all_rate, 3),
-        "top10": round(top_rate, 3),
-        "confidence": compute_confidence(len(all_vals)),
-        "significant": is_significant(all_rate, top_rate),
+        "all": round(all_hits / len(all_vals), 3) if all_vals else 0,
+        "top10": round(top_hits / len(top_vals), 3) if top_vals else 0,
+        "confidence": compute_confidence(len(top_vals)),
+        "significant": _differs_from_rest(all_hits - top_hits, len(all_vals), top_hits, len(top_vals)),
     }
 
 
@@ -403,7 +432,7 @@ def _numeric_stats(
     return {
         "all_avg": round(all_avg, 2),
         "top10_avg": round(top_avg, 2),
-        "confidence": compute_confidence(len(all_vals)),
+        "confidence": compute_confidence(len(top_vals)),
     }
 
 
@@ -427,7 +456,7 @@ def _categorical_stats(all_vals: list[str], top_vals: list[str]) -> dict | None:
     return {
         "all": all_dist,
         "top10": top_dist,
-        "confidence": compute_confidence(all_total),
+        "confidence": compute_confidence(top_total),
     }
 
 
@@ -439,7 +468,7 @@ def _list_stats(all_vals: list[list], top_vals: list[list]) -> dict:
     result = {
         "all_avg_count": round(all_avg_len, 2),
         "top10_avg_count": round(top_avg_len, 2),
-        "confidence": compute_confidence(len(all_vals)),
+        "confidence": compute_confidence(len(top_vals)),
     }
 
     # Item frequency for string items

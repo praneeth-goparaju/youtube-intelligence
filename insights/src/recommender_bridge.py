@@ -12,7 +12,7 @@ This module converts per-content-type profiles into those 4 documents.
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from .profiler import _get_nested, is_significant
+from .profiler import _get_nested
 
 # Maps thumbnail analysis section prefixes to recommender categories
 THUMBNAIL_SECTION_MAP = {
@@ -73,7 +73,7 @@ def _build_thumbnail_insights(
          worstPerformingElements: [{element, lift}]}
     """
     # Collect all boolean thumbnail features across profiles
-    feature_lifts = defaultdict(list)  # feature_path -> [(lift, sample_size, all_rate, top_rate)]
+    feature_lifts = defaultdict(list)  # feature_path -> [(lift, sample_size, significant)]
 
     for profile in profiles.values():
         thumb = profile.get("thumbnail", {})
@@ -99,8 +99,8 @@ def _build_thumbnail_insights(
             total_sample = sum(e[1] for e in entries)
 
         # Check significance
-        significant_entries = [e for e in entries if is_significant(e[2], e[3])]
-        if not significant_entries:
+        # The profiler tests each content type's top 10% against the rest of that type
+        if not any(e[2] for e in entries):
             continue
 
         weighted_lift = sum(e[0] * e[1] for e in entries) / total_sample
@@ -175,7 +175,7 @@ def _collect_bool_lifts(
                 else:
                     continue
 
-                result[path].append((lift, sample_size, all_rate, top_rate))
+                result[path].append((lift, sample_size, value.get("significant") is True))
             else:
                 # Nested dict — recurse
                 _collect_bool_lifts(value, path, result, sample_size)

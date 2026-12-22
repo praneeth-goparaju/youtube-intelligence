@@ -1,5 +1,7 @@
 """Tests for insights main module helper functions."""
 
+from datetime import UTC, datetime, timedelta
+
 from insights.src.main import (
     _extract_description_analysis,
     get_content_type,
@@ -80,6 +82,14 @@ class TestGetContentType:
         video_data = {"title_analysis": {"contentSignals": {}}}
         assert get_content_type(video_data) == "unknown"
 
+    def test_spelling_variants_share_one_type(self):
+        for raw in ["Recipe", " recipe ", "RECIPE"]:
+            assert get_content_type({"title_analysis": {"contentSignals": {"contentType": raw}}}) == "recipe"
+
+    def test_unlisted_type_becomes_other(self):
+        video_data = {"title_analysis": {"contentSignals": {"contentType": "cooking show"}}}
+        assert get_content_type(video_data) == "other"
+
 
 class TestGroupByContentType:
     def test_basic_grouping(self):
@@ -95,6 +105,14 @@ class TestGroupByContentType:
     def test_empty_list(self):
         groups = group_by_content_type([])
         assert groups == {}
+
+    def test_case_variants_do_not_overwrite_each_other(self):
+        """Both groups used to be saved as insights/recipe, so the second replaced the first."""
+        videos = [
+            {"title_analysis": {"contentSignals": {"contentType": "Recipe"}}},
+            {"title_analysis": {"contentSignals": {"contentType": "recipe"}}},
+        ]
+        assert {name: len(group) for name, group in group_by_content_type(videos).items()} == {"recipe": 2}
 
 
 class TestSplitTopPerformers:
@@ -139,6 +157,27 @@ class TestSplitTopPerformers:
         assert len(all_vids) == 10
         assert len(top_vids) >= 1
         assert threshold > 0
+
+
+class TestAgeAdjustedSplit:
+    @staticmethod
+    def _video(vps, days_old):
+        published = (datetime.now(UTC) - timedelta(days=days_old)).isoformat()
+        return {"video": {"publishedAt": published, "calculated": {"viewsPerSubscriber": vps}}}
+
+    def test_strong_young_video_beats_typical_old_ones(self):
+        # Views keep growing with age, so the oldest videos have the highest raw views per subscriber.
+        videos = [self._video(days / 100, days) for days in range(100, 2100, 100)]
+        young_hit = self._video(5.0, 20)
+        _, raw_top, _ = split_top_performers([*videos, young_hit])
+        _, adjusted_top, threshold = split_top_performers([*videos, young_hit], adjust_for_age=True)
+        assert young_hit not in raw_top
+        assert young_hit in adjusted_top
+        assert threshold == min(video["video"]["calculated"]["viewsPerSubscriber"] for video in adjusted_top)
+
+    def test_falls_back_to_raw_metric_without_dates(self):
+        videos = [{"video": {"calculated": {"viewsPerSubscriber": float(vps)}}} for vps in range(1, 21)]
+        assert split_top_performers(videos, adjust_for_age=True) == split_top_performers(videos)
 
 
 class TestRemoveOutliers:

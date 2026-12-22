@@ -19,7 +19,7 @@ interface RateLimitRecord {
  * Check and update rate limit for a given key using Firestore.
  *
  * Uses a Firestore transaction to atomically read and increment the counter.
- * Falls back to allowing the request if Firestore is unavailable.
+ * Denies the request (fails closed) if Firestore is unavailable.
  */
 export async function checkRateLimit(
   key: string,

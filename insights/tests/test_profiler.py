@@ -40,22 +40,26 @@ class TestConfidence:
 
 
 class TestSignificance:
-    def test_significant_difference(self):
-        assert is_significant(0.3, 0.5) is True
+    def test_large_gap_with_enough_videos(self):
+        assert is_significant(0.3, 0.6, all_count=1000, top_count=100) is True
 
-    def test_not_significant(self):
-        assert is_significant(0.3, 0.32) is False
+    def test_three_top_videos_are_not_enough(self):
+        """One video in a top group of three moves the rate by 33 points; that is noise, not a finding."""
+        assert is_significant(0.3, 0.667, all_count=30, top_count=3) is False
 
-    def test_exact_threshold(self):
-        # Exactly at threshold — not significant (need to exceed)
-        assert is_significant(0.3, 0.35, threshold=0.05) is False
+    def test_small_gap_is_ignored_even_when_certain(self):
+        assert is_significant(0.30, 0.34, all_count=100_000, top_count=10_000) is False
 
     def test_negative_direction(self):
-        assert is_significant(0.5, 0.3) is True
+        assert is_significant(0.5, 0.2, all_count=1000, top_count=100) is True
 
-    def test_custom_threshold(self):
-        assert is_significant(0.3, 0.35, threshold=0.1) is False
-        assert is_significant(0.3, 0.5, threshold=0.1) is True
+    def test_no_rest_group(self):
+        assert is_significant(0.5, 0.5, all_count=10, top_count=10) is False
+
+    def test_bool_stats_use_the_same_test(self):
+        result = _bool_stats([True] * 9 + [False] * 21, [True] * 2 + [False])
+        assert result["significant"] is False
+        assert result["confidence"] == "low"
 
 
 class TestRecencyWeight:
@@ -113,8 +117,12 @@ class TestBoolStats:
         assert result["top10"] == 0
 
     def test_has_confidence(self):
-        result = _bool_stats([True, False] * 30, [True] * 10)
+        result = _bool_stats([True, False] * 300, [True] * 60)
         assert result["confidence"] == "high"
+
+    def test_confidence_follows_the_top_group(self):
+        result = _bool_stats([True, False] * 300, [True] * 6)
+        assert result["confidence"] == "low"
 
     def test_has_significant(self):
         result = _bool_stats([True, False] * 5, [True] * 5)
@@ -147,7 +155,7 @@ class TestNumericStats:
         assert result["top10_avg"] == 3.5
 
     def test_has_confidence(self):
-        result = _numeric_stats(list(range(60)), list(range(10)))
+        result = _numeric_stats(list(range(600)), list(range(60)))
         assert result["confidence"] == "high"
 
     def test_with_weights(self):
@@ -181,7 +189,7 @@ class TestCategoricalStats:
         assert result["top10"] == {}
 
     def test_has_confidence(self):
-        result = _categorical_stats(["a", "b"] * 30, ["a"] * 10)
+        result = _categorical_stats(["a", "b"] * 300, ["a"] * 60)
         assert result["confidence"] == "high"
 
 
@@ -206,8 +214,8 @@ class TestListStats:
         assert result["top10_avg_count"] == 0
 
     def test_has_confidence(self):
-        all_vals = [[1, 2]] * 60
-        top_vals = [[1, 2, 3]] * 10
+        all_vals = [[1, 2]] * 600
+        top_vals = [[1, 2, 3]] * 60
         result = _list_stats(all_vals, top_vals)
         assert result["confidence"] == "high"
 
