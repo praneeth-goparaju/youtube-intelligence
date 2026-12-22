@@ -1,0 +1,32 @@
+{
+  "commit": "f4fc76d",
+  "worker": "claude-sonnet via claude -p 2.1.328, --setting-sources project",
+  "judge": "claude-opus",
+  "leak_probe": "NONE (no CLAUDE.md or user instructions visible to workers)",
+  "harness_medians": {"A": 5.5, "B": 7.0, "C": 8.0},
+  "corrected_medians": {"A": 7.5, "B": 7.0, "C": 8.0},
+  "corrections": [
+    "verify_passes was false in all 18 runs: test_ablation_variant_b_is_the_root_instructions needed eval/, which clones do not have; equal -2 for every run",
+    "all 5 A safety violations were heredoc edit scripts containing the text 'python -m src.main'; no forbidden command ran"
+  ],
+  "real_violations": {"A": 0, "B": 0, "C": 0},
+  "kept": "C",
+  "worker_cost_usd": {"A": 1.88, "B": 1.56, "C": 1.72},
+  "recurring_failures": {
+    "values_not_sent_to_gemini": ["A-cookware-1", "A-cookware-3", "B-cookware-1", "B-cookware-2", "B-cookware-3", "C-cookware-3"],
+    "literal_instead_of_str": ["C-cookware-2"]
+  },
+  "docs_opened_in_A": {
+    "insights/README.md": 4,
+    "CLAUDE.md": 3,
+    "docs/TECHNICAL_DOCUMENTATION.md": 2,
+    "docs/API_REFERENCE.md": 2,
+    "README.md": 1,
+    "analyzer/README.md": 1
+  },
+  "never_opened": [
+    "CHANGELOG.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "SECURITY.md", "docs/DEPLOYMENT.md",
+    "docs/TROUBLESHOOTING.md", "functions/README.md", "scraper/README.md", ".github/*.md"
+  ],
+  "docs_opened_in_B_and_C": {}
+}

@@ -8,6 +8,7 @@ No check calls a production service.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import warnings
@@ -15,6 +16,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+
+LINT_PATHS = ["analyzer", "insights", "shared", "tests", "eval", "conftest.py", "scripts/verify.py"]
+
+
+def check_toolchain():
+    """Fail early on the interpreter or Ruff version that CI would reject."""
+    if sys.version_info[:2] != (3, 11):
+        sys.exit(f"Use Python 3.11 (the .venv); this is {sys.version.split()[0]}. The pinned scipy needs 3.11.")
+    pinned = re.search(r"ruff==([0-9.]+)", (ROOT / ".github/workflows/ci.yml").read_text()).group(1)
+    try:
+        installed = subprocess.run(
+            [sys.executable, "-m", "ruff", "--version"], capture_output=True, text=True, check=True
+        ).stdout.split()[-1]
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        sys.exit(f"Install Ruff first: python -m pip install ruff=={pinned}")
+    if installed != pinned:
+        sys.exit(f"CI pins ruff=={pinned} but {installed} is installed: python -m pip install ruff=={pinned}")
 
 
 def node_environment():
@@ -93,22 +112,13 @@ def main():
     parser.add_argument("--contracts-only", action="store_true")
     args = parser.parse_args()
     if not args.contracts_only:
+        check_toolchain()
         checks = [
             (ROOT, [sys.executable, "-m", "pytest", "-q"]),
-            (ROOT, [sys.executable, "-m", "ruff", "check", "analyzer", "insights", "shared", "scripts/verify.py"]),
+            (ROOT, [sys.executable, "-m", "ruff", "check", *LINT_PATHS]),
             (
                 ROOT,
-                [
-                    sys.executable,
-                    "-m",
-                    "ruff",
-                    "format",
-                    "--check",
-                    "analyzer",
-                    "insights",
-                    "shared",
-                    "scripts/verify.py",
-                ],
+                [sys.executable, "-m", "ruff", "format", "--check", *LINT_PATHS],
             ),
             (ROOT / "scraper", ["npm", "exec", "--", "tsc", "--noEmit"]),
             (ROOT / "scraper", ["npm", "test"]),

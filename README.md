@@ -1,114 +1,77 @@
 # YouTube Intelligence System
 
-A multi-phase analytics platform that scrapes YouTube channel data, analyzes content with Gemini AI, discovers performance patterns, and generates data-driven recommendations for new video creation. Works with any YouTube channels in any language.
+Scrapes YouTube channel data, analyzes thumbnails and titles with Gemini, finds what the best-performing videos have in common, and recommends titles, thumbnails and posting times for new videos. It works with channels in any language.
 
-## What It Does
+| Phase | Directory | What it does |
+|-------|-----------|--------------|
+| 1. Scraper | `scraper/` (TypeScript) | Collects channel and video data from the YouTube Data API v3 into Firestore, thumbnails into Storage |
+| 2. Analyzer | `analyzer/` (Python) | Gemini 2.5 Flash analysis of each thumbnail and of each title + description, in sync or Batch API mode |
+| 3. Insights | `insights/` (Python) | Per-content-type profiles comparing all videos with the top 10% by views per subscriber, plus content gaps |
+| 4. Recommender | `functions/` (TypeScript) | Recommendations and video ideas from the insights, as a CLI and as Firebase Functions |
 
-This system answers the question: **"What title, thumbnail, and posting time should I use for maximum views?"**
+Each phase reads the previous phase's output from Firestore.
 
-| Phase | Name | What it does |
-|-------|------|-------------|
-| 1 | **Scraper** (TypeScript) | Collects video data from YouTube API |
-| 2 | **Analyzer** (Python + Gemini) | AI analysis of thumbnails and titles (2 API calls/video) |
-| 3 | **Insights** (Python) | Profiles content types, compares all vs top 10% performers |
-| 4 | **Recommender** (TypeScript) | Generates recommendations via CLI or REST API |
+## Requirements
 
-```mermaid
-graph TD
-    A[channels.json] --> B
+- Node.js 20 and Python 3.11 (the pinned scipy does not support newer Pythons)
+- A [YouTube Data API v3 key](https://console.cloud.google.com/apis/credentials)
+- A [Firebase project](https://console.firebase.google.com/) with Firestore and Storage, and a service account
+- A [Gemini API key](https://aistudio.google.com/app/apikey)
 
-    subgraph pipeline [DATA PIPELINE]
-        B["Phase 1<br/><b>Scraper</b><br/>TypeScript"] --> C["Phase 2<br/><b>Analyzer</b><br/>Python"]
-        C --> D["Phase 3<br/><b>Insights</b><br/>Python"]
-        D --> E["Phase 4<br/><b>Recommender</b><br/>TypeScript"]
-    end
-
-    B --> F
-    C --> F
-    D --> F
-    E --> F
-
-    F[("Firebase Firestore<br/>channels/ → videos/ → analysis/ → insights/")]
-
-    F --> G["Firebase Function<br/>REST API / SDK"]
-```
-
-## Quick Start
-
-### Prerequisites
-
-- Node.js 18+ and Python 3.11+
-- [YouTube Data API v3 key](https://console.cloud.google.com/apis/credentials)
-- [Firebase project](https://console.firebase.google.com/) with Firestore and Storage
-- [Google AI (Gemini) API key](https://aistudio.google.com/app/apikey)
-
-### Setup
+## Setup
 
 ```bash
 git clone https://github.com/praneeth-goparaju/youtube-intelligence.git
 cd youtube-intelligence
 
-# Configure environment
-cp .env.example .env
-# Edit .env with your API keys and Firebase credentials
-
-# Install dependencies
-cd scraper && npm install && cd ..
+python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cd functions && npm install && cd ..
+(cd scraper && npm ci) && (cd functions && npm ci)
 
-# Configure target channels
-cp config/channels.json.example config/channels.json
-# Edit config/channels.json with your YouTube channel URLs
+cp .env.example .env                                # API keys and Firebase service account
+cp config/channels.json.example config/channels.json  # channels to scrape
 ```
 
-### Run the Pipeline
+`config/channels.json` lists each channel's `url`, `category` and `priority` (1 to 3). Its `settings` block controls `maxVideosPerChannel`, `includeShorts`, `includePrivate` and `skipShortThumbnails`.
+
+## Running the pipeline
+
+These commands use real YouTube quota (10,000 units a day), Gemini credits and your Firestore. The scraper saves progress and resumes the next day when quota runs out.
 
 ```bash
-# Phase 1: Scrape YouTube data
-cd scraper && npm start
-
-# Phase 2: Analyze with AI
-cd ../analyzer && python -m src.main
-
-# Phase 3: Generate insights
-cd ../insights && python -m src.main
-
-# Phase 4: Get recommendations
-cd ../functions && npm run recommend -- --topic "Your Topic" --type recipe
+cd scraper && npm start                  # Phase 1; add --update for new videos only, --refresh for fresh stats
+cd ../analyzer && python -m src.main     # Phase 2; --mode batch halves the Gemini cost
+cd ../insights && python -m src.main     # Phase 3; --dry-run skips Firestore writes
+cd ../functions && npm run recommend -- --topic "Hyderabadi Biryani" --type recipe   # Phase 4
 ```
 
-Each phase has more options — see the README in each directory (`scraper/`, `analyzer/`, `insights/`, `functions/`) for full usage.
+The analyzer, insights and recommender list their options with `--help` (`npm run recommend -- --help` for the recommender). The scraper takes `--update`, `--refresh` and `--ignore-quota`.
+
+## Deploying the API
+
+The recommender runs as Firebase Functions (`recommend`, `ideas`, `generationsSave`, `generationsList`, `health`, and the callables `getRecommendation` and `getIdeas`).
+
+```bash
+firebase functions:secrets:set GOOGLE_API_KEY      # Gemini key
+firebase functions:secrets:set RECOMMEND_API_KEY   # key clients send as "Authorization: Bearer <key>"
+echo 'ALLOWED_ORIGINS=https://your-app.example' > functions/.env
+cd functions && npm run deploy
+```
+
+Requests without the bearer key are rejected, each key is limited to 100 requests an hour, `firestore.rules` lets only signed-in clients read channels, videos, analyses and insights, and `storage.rules` makes thumbnails public and read-only. For the local emulator (`npm run serve`), put both secrets in `functions/.secret.local`.
 
 ## Testing
 
-After installing the project dependencies, run all checks from the repository root:
-
 ```bash
-python -m pip install ruff==0.17.0
+pip install ruff==0.17.0
 python scripts/verify.py
 ```
 
-This runs both Python suites, both TypeScript suites, type checks, Python lint and
-format checks, and an integration check between Python insights and the TypeScript
-recommender. Tests use local data and do not call production services.
-Python deprecation and future warnings fail the tests. Node deprecation warnings
-fail verification and CI checks.
+This runs everything CI runs: both Python test suites, the scraper and functions tests, type checks, Ruff lint and format checks, and a contract check between the Python insights output and the TypeScript recommender. Tests block all network access, so they never touch YouTube, Gemini or Firestore.
 
-To run only the Python tests, use `python -m pytest` from the repository root.
-To check only the insights output against the recommender, use
-`python scripts/verify.py --contracts-only`.
+## Contributing and security
 
-## Documentation
-
-| Document | Description |
-|----------|-------------|
-| [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md) | System architecture and detailed features |
-| [API Reference](docs/API_REFERENCE.md) | REST API and programmatic interface |
-| [Deployment Guide](docs/DEPLOYMENT.md) | Production deployment and environment configuration |
-| [Troubleshooting](docs/TROUBLESHOOTING.md) | Common issues and solutions |
-| [Contributing](CONTRIBUTING.md) | How to contribute |
-| [Security](SECURITY.md) | Vulnerability reporting and security practices |
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

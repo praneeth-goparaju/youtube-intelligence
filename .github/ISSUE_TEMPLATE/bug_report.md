@@ -27,8 +27,8 @@ labels: bug
 
 - Phase: (scraper / analyzer / insights / recommender)
 - OS:
-- Node.js version:
-- Python version:
+- Node.js version (20 expected):
+- Python version (3.11 expected):
 
 ## Logs / Screenshots
 

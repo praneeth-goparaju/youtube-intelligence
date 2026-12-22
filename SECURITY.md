@@ -1,27 +1,16 @@
 # Security Policy
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-If you discover a security vulnerability in this project, please report it responsibly:
-
-1. **Do not** open a public GitHub issue for security vulnerabilities
-2. Email the maintainers or use [GitHub's private vulnerability reporting](https://github.com/praneeth-goparaju/youtube-intelligence/security/advisories/new)
-3. Include a description of the vulnerability, steps to reproduce, and potential impact
-
-We will acknowledge your report within 48 hours and aim to provide a fix within 7 days for critical issues.
+Please do not open a public issue. Report it through [GitHub private vulnerability reporting](https://github.com/praneeth-goparaju/youtube-intelligence/security/advisories/new) with a description, steps to reproduce and the likely impact. You should get a reply within a few days.
 
 ## Scope
 
-This policy covers the code in this repository, including:
-- Firebase Functions API endpoints
-- Scraper, analyzer, and insights modules
-- Configuration and deployment files
+The code in this repository: the Firebase Functions API, the scraper, analyzer and insights phases, and the Firestore and Storage rules.
 
-## Best Practices for Users
+## Running it safely
 
-- **Never commit `.env` files** — use `.env.example` as a template
-- **Rotate API keys** regularly and after any suspected exposure
-- **Configure `RECOMMEND_API_KEY`** before deploying Firebase Functions — the API rejects all requests if this is not set
-- **Set `ALLOWED_ORIGINS`** to restrict CORS in production deployments
-
-See [Deployment Guide](docs/DEPLOYMENT.md) for full environment variable reference.
+- Keep keys in `.env` (ignored by git) and in Firebase secrets, never in code. Rotate any key you think was exposed.
+- Set the `RECOMMEND_API_KEY` secret before deploying; the API rejects every request without it.
+- Set `ALLOWED_ORIGINS` in `functions/.env` to the sites that may call the API.
+- Deploy `firestore.rules` and `storage.rules` with the functions. Clients can never write; Firestore reads need a signed-in user, and thumbnails in Storage are public.
