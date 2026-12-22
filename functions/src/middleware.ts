@@ -48,7 +48,7 @@ export function timingSafeEqualStr(a: string, b: string): boolean {
  * Extract the raw API key from an Authorization header.
  * Accepts both "Bearer <key>" and a bare "<key>".
  */
-export function extractBearerKey(authHeader: string | undefined): string {
+function extractBearerKey(authHeader: string | undefined): string {
   if (!authHeader) return '';
   return authHeader.startsWith('Bearer ') ? authHeader.slice(7) : authHeader;
 }

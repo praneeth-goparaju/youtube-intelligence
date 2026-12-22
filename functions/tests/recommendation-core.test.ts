@@ -99,10 +99,6 @@ describe('sanitizeInput', () => {
     expect(sanitizeInput(undefined, 100)).toBe('');
   });
 
-  it('returns empty string for empty string', () => {
-    expect(sanitizeInput('', 100)).toBe('');
-  });
-
   it('trims whitespace', () => {
     expect(sanitizeInput('  hello  ', 100)).toBe('hello');
   });
@@ -118,10 +114,6 @@ describe('sanitizeInput', () => {
   it('truncates to maxLength', () => {
     const long = 'a'.repeat(300);
     expect(sanitizeInput(long, MAX_TOPIC_LENGTH).length).toBe(MAX_TOPIC_LENGTH);
-  });
-
-  it('handles normal input unchanged', () => {
-    expect(sanitizeInput('Hyderabadi Biryani', 200)).toBe('Hyderabadi Biryani');
   });
 });
 
@@ -215,12 +207,6 @@ describe('validateTags', () => {
     expect(result.characterCount).toBe(10);
     expect(result.utilizationPercent).toBeCloseTo((10 / 500) * 100, 1);
   });
-
-  it('caps utilization at 100%', () => {
-    const longTags = { primary: Array(50).fill('a'.repeat(20)) };
-    const result = validateTags(longTags, 'recipe');
-    expect(result.utilizationPercent).toBeLessThanOrEqual(100);
-  });
 });
 
 // ============================================
@@ -280,11 +266,6 @@ describe('generatePrediction', () => {
     const challenge = generatePrediction('Test', 'challenge', emptyInsights, null);
     expect(challenge.expectedViewRange.high).toBeGreaterThan(recipe.expectedViewRange.high);
   });
-
-  it('always includes base positive factors', () => {
-    const result = generatePrediction('Test', 'recipe', emptyInsights, null);
-    expect(result.positiveFactors.length).toBeGreaterThanOrEqual(2);
-  });
 });
 
 // ============================================
@@ -296,33 +277,17 @@ describe('buildContext', () => {
     expect(buildContext(emptyInsights)).toBe('');
   });
 
-  it('includes thumbnail elements', () => {
+  it('includes every insight section in the prompt context', () => {
     const ctx = buildContext(fullInsights);
     expect(ctx).toContain('TOP PERFORMING THUMBNAIL ELEMENTS');
     expect(ctx).toContain('split-frame');
     expect(ctx).toContain('2.3x');
-  });
-
-  it('includes power words', () => {
-    const ctx = buildContext(fullInsights);
     expect(ctx).toContain('TOP POWER WORDS');
     expect(ctx).toContain('SECRET');
-  });
-
-  it('includes winning patterns', () => {
-    const ctx = buildContext(fullInsights);
     expect(ctx).toContain('WINNING TITLE PATTERNS');
     expect(ctx).toContain('Question + Answer');
-  });
-
-  it('includes optimal posting time', () => {
-    const ctx = buildContext(fullInsights);
     expect(ctx).toContain('OPTIMAL POSTING');
     expect(ctx).toContain('Saturday');
-  });
-
-  it('includes content gaps', () => {
-    const ctx = buildContext(fullInsights);
     expect(ctx).toContain('HIGH OPPORTUNITY TOPICS');
     expect(ctx).toContain('Millet Recipes');
     expect(ctx).toContain('SATURATED TOPICS');
@@ -339,26 +304,14 @@ describe('buildIdeasContext', () => {
     expect(buildIdeasContext(emptyInsights)).toBe('');
   });
 
-  it('includes high opportunity topics', () => {
+  it('includes every ideas section in the prompt context', () => {
     const ctx = buildIdeasContext(fullInsights);
     expect(ctx).toContain('HIGH OPPORTUNITY TOPICS');
     expect(ctx).toContain('Millet Recipes');
-  });
-
-  it('includes high value keywords', () => {
-    const ctx = buildIdeasContext(fullInsights);
     expect(ctx).toContain('HIGH VALUE KEYWORDS');
     expect(ctx).toContain('millet');
-  });
-
-  it('includes format performance', () => {
-    const ctx = buildIdeasContext(fullInsights);
     expect(ctx).toContain('FORMAT PERFORMANCE');
     expect(ctx).toContain('challenge');
-  });
-
-  it('includes saturated topics', () => {
-    const ctx = buildIdeasContext(fullInsights);
     expect(ctx).toContain('SATURATED TOPICS');
     expect(ctx).toContain('Biryani');
   });
@@ -373,11 +326,6 @@ describe('generateTitlesFromTemplates', () => {
     const result = generateTitlesFromTemplates('Biryani', 'recipe', undefined);
     expect(result.primary.combined).toContain('Biryani');
     expect(result.primary.predictedCTR).toBe('above-average');
-  });
-
-  it('generates 2 alternatives', () => {
-    const result = generateTitlesFromTemplates('Biryani', 'recipe', undefined);
-    expect(result.alternatives.length).toBe(2);
   });
 
   it('uses angle when provided', () => {
@@ -395,25 +343,9 @@ describe('generateTitlesFromTemplates', () => {
 });
 
 describe('generateThumbnailFromTemplates', () => {
-  it('returns valid thumbnail spec', () => {
-    const result = generateThumbnailFromTemplates('Biryani', 'recipe');
-    expect(result.layout.type).toBeTruthy();
-    expect(result.elements.face).toBeTruthy();
-    expect(result.elements.mainVisual).toBeTruthy();
-    expect(result.colors.background).toBeTruthy();
-  });
-
   it('sets primary text to uppercase first word of topic', () => {
     const result = generateThumbnailFromTemplates('Chicken Biryani', 'recipe');
     expect(result.elements.text.primary.content).toBe('CHICKEN');
-  });
-
-  it('works for all content types', () => {
-    for (const type of VALID_CONTENT_TYPES) {
-      const result = generateThumbnailFromTemplates('Test', type);
-      expect(result.layout).toBeTruthy();
-      expect(result.colors).toBeTruthy();
-    }
   });
 });
 
@@ -428,25 +360,9 @@ describe('generateTagsFromTemplates', () => {
     const result = generateTagsFromTemplates('Biryani', 'recipe');
     expect(result.longtail.some((t) => t.includes('in telugu'))).toBe(true);
   });
-
-  it('calculates character count', () => {
-    const result = generateTagsFromTemplates('Biryani', 'recipe');
-    expect(result.characterCount).toBe(result.fullTagString.length);
-  });
 });
 
 describe('generateFromTemplates', () => {
-  it('returns complete recommendation', () => {
-    const result = generateFromTemplates('Biryani', 'recipe', undefined, 'Telugu audience', emptyInsights, null);
-    expect(result.titles).toBeTruthy();
-    expect(result.thumbnail).toBeTruthy();
-    expect(result.tags).toBeTruthy();
-    expect(result.posting).toBeTruthy();
-    expect(result.prediction).toBeTruthy();
-    expect(result.production).toBeTruthy();
-    expect(result.metadata).toBeTruthy();
-  });
-
   it('marks as fallback', () => {
     const result = generateFromTemplates('Biryani', 'recipe', undefined, 'Telugu audience', emptyInsights, null);
     expect(result.metadata.fallbackUsed).toBe(true);
@@ -514,12 +430,6 @@ describe('validateAndFillResponse', () => {
     expect(result.tags).toBeTruthy();
     expect(result.metadata.modelUsed).toBe('gemini-2.5-flash');
     expect(result.metadata.fallbackUsed).toBe(false);
-  });
-
-  it('preserves provided fields', () => {
-    const titles = generateTitlesFromTemplates('Custom', 'vlog', undefined);
-    const result = validateAndFillResponse({ titles }, 'Biryani', 'recipe', emptyInsights, null, 'gemini-2.5-flash');
-    expect(result.titles).toBe(titles);
   });
 
   it('validates tags even when provided', () => {

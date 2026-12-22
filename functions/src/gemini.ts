@@ -4,7 +4,7 @@
 
 import { ApiError, GoogleGenAI } from '@google/genai';
 import { defineSecret } from 'firebase-functions/params';
-import { generateGeminiJson, GEMINI_MODEL } from './gemini-client';
+import { generateGeminiJson } from './gemini-client';
 
 // Define the API key as a Firebase parameter (set via Firebase Console or CLI)
 export const geminiApiKey = defineSecret('GOOGLE_API_KEY');
@@ -68,19 +68,4 @@ export async function generateWithGemini(prompt: string): Promise<string> {
   }
 
   throw lastError || new Error('Gemini generation failed');
-}
-
-/**
- * Test Gemini connection
- */
-export async function testGeminiConnection(): Promise<boolean> {
-  try {
-    const response = await getClient().models.generateContent({
-      model: GEMINI_MODEL,
-      contents: 'Say "OK" if you can read this.',
-    });
-    return response.text?.toLowerCase().includes('ok') ?? false;
-  } catch {
-    return false;
-  }
 }

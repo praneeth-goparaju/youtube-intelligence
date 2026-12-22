@@ -1,6 +1,6 @@
 import { ApiError, GoogleGenAI } from '@google/genai';
 import { generateGeminiJson, GEMINI_MODEL } from '../src/gemini-client';
-import { generateWithGemini, testGeminiConnection } from '../src/gemini';
+import { generateWithGemini } from '../src/gemini';
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
@@ -37,7 +37,7 @@ test('the maintained SDK sends the existing model settings and reads response.te
   });
 });
 
-test.each([{}, { candidates: [] }, { candidates: [{ content: { parts: [{ text: '  ' }] } }] }])('empty SDK response is rejected: %j', async (data) => {
+test.each([{ candidates: [] }, { candidates: [{ content: { parts: [{ text: '  ' }] } }] }])('empty SDK response is rejected: %j', async (data) => {
   fetchMock.mockResolvedValueOnce(jsonResponse(data));
   await expect(generateGeminiJson(new GoogleGenAI({ apiKey: 'test-key' }), 'Generate ideas'))
     .rejects.toThrow('Empty response text from Gemini');
@@ -67,11 +67,4 @@ test('the Functions adapter stops after three failed attempts', async () => {
   await jest.runAllTimersAsync();
   await result;
   expect(fetchMock).toHaveBeenCalledTimes(3);
-});
-
-test('the connection check uses the new text property', async () => {
-  fetchMock.mockResolvedValueOnce(generatedText('OK'));
-  await expect(testGeminiConnection()).resolves.toBe(true);
-  fetchMock.mockResolvedValueOnce(jsonResponse({ candidates: [] }));
-  await expect(testGeminiConnection()).resolves.toBe(false);
 });

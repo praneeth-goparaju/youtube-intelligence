@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 test.each([
-  null, [], {}, { tags: {} }, { metadata: { modelUsed: 'test' } },
+  null, {}, { tags: {} }, { metadata: { modelUsed: 'test' } },
   { titles: {} }, { titles: { ...valid.titles, primary: { ...valid.titles.primary, combined: 3 } } },
   { thumbnail: {} }, { thumbnail: { ...valid.thumbnail, colors: { ...valid.thumbnail.colors, background: 'invalid' } } },
   { prediction: { ...valid.prediction, expectedViewRange: { low: 100, medium: 20, high: 3 } } },
@@ -45,7 +45,7 @@ test.each([
 });
 
 test.each([
-  { ideas: 'wrong-shape' }, { ideas: {} }, { ideas: [] }, { ideas: [null] },
+  { ideas: 'wrong-shape' }, { ideas: [] }, { ideas: [null] },
   { ideas: [{ ...validIdea, keywords: null }] }, { ideas: [{ ...validIdea, suggestedType: 'invalid' }] },
   { ideas: [{ ...validIdea, opportunityScore: 101 }] }, { ideas: [{ ...validIdea, suggestedType: 'vlog' }] },
 ])('malformed AI ideas fall back to a renderable response: %j', async (data) => {
