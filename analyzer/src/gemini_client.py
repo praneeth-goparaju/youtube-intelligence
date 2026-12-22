@@ -10,7 +10,6 @@ from google import genai
 from google.genai import errors, types
 from PIL import Image
 
-# shared module path is set up by config.py (imported above)
 from shared.gemini_utils import parse_json_response
 
 from .config import config, logger
@@ -119,16 +118,13 @@ def _execute_with_retry(generate_func, retries: int = 3) -> dict[str, Any]:
         try:
             response = generate_func()
 
-            # Validate response exists
             if response is None:
                 raise GeminiResponseError("Gemini returned None response")
 
-            # Check for blocked responses
             if response.prompt_feedback:
                 if response.prompt_feedback.block_reason not in (None, types.BlockedReason.BLOCKED_REASON_UNSPECIFIED):
                     raise GeminiResponseError(f"Response blocked: {response.prompt_feedback.block_reason}")
 
-            # Validate response text exists
             text = response.text
             if not text:
                 raise GeminiResponseError("Gemini response has no text content")
@@ -136,7 +132,6 @@ def _execute_with_retry(generate_func, retries: int = 3) -> dict[str, Any]:
             return parse_json_response(text)
 
         except json.JSONDecodeError as e:
-            # JSON parsing error - don't retry, it won't help
             logger.error(f"JSON parsing error: {e}")
             raise GeminiResponseError(f"Failed to parse JSON response: {e}") from e
 
@@ -155,11 +150,9 @@ def _execute_with_retry(generate_func, retries: int = 3) -> dict[str, Any]:
                 time.sleep(wait_time)
 
         except GeminiResponseError:
-            # Re-raise response errors without retry
             raise
 
         except Exception as e:
-            # Unexpected errors - log with full context
             logger.error(
                 f"Unexpected error during Gemini call (attempt {attempt + 1}/{retries}): {type(e).__name__}: {e}"
             )
@@ -170,23 +163,29 @@ def _execute_with_retry(generate_func, retries: int = 3) -> dict[str, Any]:
     raise last_error
 
 
-def analyze_text(prompt: str, text: str, retries: int = 3, analysis_type: str | None = None) -> dict[str, Any]:
+def _require_one_prompt_source(prompt: str | None, analysis_type: str | None) -> None:
+    """A structured analysis type brings its own prompts, so a caller passes a prompt or a type, never both."""
+    if (prompt is None) == (analysis_type is None):
+        raise ValueError("Pass either a custom prompt or an analysis_type (which uses its own prompts), not both")
+
+
+def analyze_text(prompt: str | None, text: str, retries: int = 3, analysis_type: str | None = None) -> dict[str, Any]:
     """
     Analyze text using Gemini.
 
     Args:
-        prompt: The analysis prompt with instructions
+        prompt: Custom instructions for an unstructured request; None when analysis_type is given
         text: The text to analyze
         retries: Number of retry attempts
-        analysis_type: Optional analysis type for schema-aware model
+        analysis_type: Analysis type whose system instruction, user prompt and response_schema are sent
 
     Returns:
         Parsed JSON response from Gemini
     """
+    _require_one_prompt_source(prompt, analysis_type)
     client = get_client()
     generation_config = _generation_config(analysis_type)
 
-    # When using response_schema, use the concise user prompt
     if analysis_type:
         from .prompts import TITLE_DESC_USER_PROMPT
 
@@ -203,35 +202,34 @@ def analyze_text(prompt: str, text: str, retries: int = 3, analysis_type: str | 
 
 
 def analyze_image(
-    prompt: str, image_data: bytes | Image.Image, retries: int = 3, analysis_type: str | None = None
+    prompt: str | None, image_data: bytes | Image.Image, retries: int = 3, analysis_type: str | None = None
 ) -> dict[str, Any]:
     """
     Analyze an image using Gemini Vision.
 
     Args:
-        prompt: The analysis prompt with instructions
+        prompt: Custom instructions for an unstructured request; None when analysis_type is given
         image_data: Image as bytes or PIL Image
         retries: Number of retry attempts
-        analysis_type: Optional analysis type for schema-aware model
+        analysis_type: Analysis type whose system instruction, user prompt and response_schema are sent
 
     Returns:
         Parsed JSON response from Gemini
     """
+    _require_one_prompt_source(prompt, analysis_type)
     client = get_client()
     generation_config = _generation_config(analysis_type)
     image = None
     should_close = False
 
     try:
-        # Convert bytes to PIL Image if needed
         if isinstance(image_data, bytes):
             image = Image.open(io.BytesIO(image_data))
-            should_close = True  # We created this image, so we should close it
+            should_close = True
         else:
             image = image_data
-            should_close = False  # Caller owns this image
+            should_close = False
 
-        # When using response_schema, use the concise user prompt
         if analysis_type:
             from .prompts import THUMBNAIL_USER_PROMPT
 
@@ -246,12 +244,11 @@ def analyze_image(
             retries,
         )
     finally:
-        # Clean up image resource if we created it
         if should_close and image is not None:
             try:
                 image.close()
             except Exception:
-                pass  # Ignore close errors
+                pass
 
 
 def test_connection() -> bool:
@@ -263,7 +260,6 @@ def test_connection() -> bool:
             config=_generation_config(),
         )
 
-        # Validate response exists and has text
         if response is None:
             logger.error("Gemini connection test failed: No response received")
             return False

@@ -84,7 +84,6 @@ async function validateFirebase(): Promise<boolean> {
   }
 
   try {
-    // Initialize Firebase if not already done
     if (getApps().length === 0) {
       initializeApp({
         credential: cert({
@@ -96,13 +95,11 @@ async function validateFirebase(): Promise<boolean> {
       });
     }
 
-    // Test Firestore
     const db = getFirestore();
     await db.collection('_validation').doc('test').set({ timestamp: new Date() });
     await db.collection('_validation').doc('test').delete();
     success('Firestore connection working');
 
-    // Test Storage
     const storage = getStorage();
     const bucket = storage.bucket();
     const [exists] = await bucket.exists();

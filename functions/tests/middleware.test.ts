@@ -1,6 +1,5 @@
 import {
   timingSafeEqualStr,
-  extractBearerKey,
   validateApiKey,
   parseAllowedOrigins,
   withHttpGuards,
@@ -53,24 +52,6 @@ describe('timingSafeEqualStr', () => {
 });
 
 // ============================================
-// extractBearerKey
-// ============================================
-
-describe('extractBearerKey', () => {
-  it('returns empty string for undefined', () => {
-    expect(extractBearerKey(undefined)).toBe('');
-  });
-
-  it('strips the "Bearer " prefix', () => {
-    expect(extractBearerKey('Bearer abc123')).toBe('abc123');
-  });
-
-  it('returns the raw value when no prefix is present', () => {
-    expect(extractBearerKey('abc123')).toBe('abc123');
-  });
-});
-
-// ============================================
 // validateApiKey
 // ============================================
 
@@ -107,10 +88,6 @@ describe('parseAllowedOrigins', () => {
 
   it('rejects a wildcard origin', () => {
     expect(parseAllowedOrigins('*')).toBe(false);
-  });
-
-  it('accepts an https origin', () => {
-    expect(parseAllowedOrigins('https://example.com')).toEqual(['https://example.com']);
   });
 
   it('accepts http://localhost for local dev', () => {

@@ -7,7 +7,6 @@ export function parseDuration(isoDuration: string): number {
     return 0;
   }
 
-  // Handle P1DT2H3M4S format (with day component)
   let remaining = isoDuration;
   let totalSeconds = 0;
 
@@ -19,23 +18,19 @@ export function parseDuration(isoDuration: string): number {
     }
   }
 
-  // Remove 'T' separator if present
   const tIndex = remaining.indexOf('T');
   const duration = tIndex >= 0 ? remaining.substring(tIndex + 1) : remaining;
 
-  // Match hours
   const hoursMatch = duration.match(/(\d+)H/);
   if (hoursMatch) {
     totalSeconds += parseInt(hoursMatch[1], 10) * 3600;
   }
 
-  // Match minutes
   const minutesMatch = duration.match(/(\d+)M/);
   if (minutesMatch) {
     totalSeconds += parseInt(minutesMatch[1], 10) * 60;
   }
 
-  // Match seconds
   const secondsMatch = duration.match(/(\d+)S/);
   if (secondsMatch) {
     totalSeconds += parseInt(secondsMatch[1], 10);
@@ -44,9 +39,6 @@ export function parseDuration(isoDuration: string): number {
   return totalSeconds;
 }
 
-/**
- * Format seconds to human-readable duration
- */
 export function formatDuration(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);

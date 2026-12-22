@@ -6,8 +6,6 @@ from insights.src.recommender_bridge import (
     _build_timing_insights,
     _build_title_insights,
     _get_hour_label,
-    _get_thumbnail_category,
-    _weighted_avg,
     generate_recommender_documents,
 )
 
@@ -42,36 +40,6 @@ def _make_profile(content_type="recipe", total=100, top10=10, thumb_features=Non
 
 
 class TestBuildThumbnailInsights:
-    def test_basic_structure(self):
-        profiles = {
-            "recipe": _make_profile(
-                thumb_features={
-                    "humanPresence": {
-                        "hasFace": {
-                            "all": 0.4,
-                            "top10": 0.8,
-                            "confidence": "high",
-                            "significant": True,
-                        },
-                    },
-                    "food": {
-                        "hasFood": {
-                            "all": 0.6,
-                            "top10": 0.9,
-                            "confidence": "high",
-                            "significant": True,
-                        },
-                    },
-                }
-            ),
-        }
-        result = _build_thumbnail_insights(profiles, "2026-03-04T00:00:00Z", 100)
-
-        assert "generatedAt" in result
-        assert "basedOnVideos" in result
-        assert "topPerformingElements" in result
-        assert isinstance(result["topPerformingElements"], dict)
-
     def test_categories_mapped_correctly(self):
         profiles = {
             "recipe": _make_profile(
@@ -148,42 +116,11 @@ class TestBuildThumbnailInsights:
         }
         result = _build_thumbnail_insights(profiles, "2026-03-04T00:00:00Z", 100)
 
-        if "food" in result["topPerformingElements"]:
-            elements = result["topPerformingElements"]["food"]
-            # lift = 0.75 / 0.25 = 3.0
-            assert elements[0]["lift"] == 3.0
+        elements = result["topPerformingElements"]["food"]
+        assert elements[0]["lift"] == 3.0
 
 
 class TestBuildTitleInsights:
-    def test_basic_structure(self):
-        profiles = {
-            "recipe": _make_profile(
-                title_features={
-                    "structure": {
-                        "pattern": {
-                            "all": {"question": 0.3, "statement": 0.7},
-                            "top10": {"question": 0.6, "statement": 0.4},
-                            "confidence": "high",
-                        },
-                        "characterCount": {
-                            "all_avg": 45.0,
-                            "top10_avg": 50.0,
-                            "confidence": "high",
-                        },
-                        "wordCount": {
-                            "all_avg": 8.0,
-                            "top10_avg": 9.0,
-                            "confidence": "high",
-                        },
-                    },
-                }
-            ),
-        }
-        result = _build_title_insights(profiles, "2026-03-04T00:00:00Z", 100)
-
-        assert "generatedAt" in result
-        assert "basedOnVideos" in result
-
     def test_winning_patterns(self):
         profiles = {
             "recipe": _make_profile(
@@ -200,13 +137,12 @@ class TestBuildTitleInsights:
         }
         result = _build_title_insights(profiles, "2026-03-04T00:00:00Z", 100)
 
-        if "winningPatterns" in result:
-            patterns = result["winningPatterns"]
-            assert isinstance(patterns, list)
-            for p in patterns:
-                assert "pattern" in p
-                assert "avgViews" in p
-                assert "sampleSize" in p
+        patterns = result["winningPatterns"]
+        assert patterns
+        for p in patterns:
+            assert "pattern" in p
+            assert "avgViews" in p
+            assert "sampleSize" in p
 
     def test_optimal_length(self):
         profiles = {
@@ -229,11 +165,10 @@ class TestBuildTitleInsights:
         }
         result = _build_title_insights(profiles, "2026-03-04T00:00:00Z", 100)
 
-        if "optimalLength" in result:
-            opt = result["optimalLength"]
-            assert "characters" in opt
-            assert "words" in opt
-            assert "sweetSpot" in opt["characters"]
+        opt = result["optimalLength"]
+        assert "characters" in opt
+        assert "words" in opt
+        assert "sweetSpot" in opt["characters"]
 
     def test_optimal_language_mix(self):
         profiles = {
@@ -251,10 +186,8 @@ class TestBuildTitleInsights:
         }
         result = _build_title_insights(profiles, "2026-03-04T00:00:00Z", 100)
 
-        if "optimalLanguageMix" in result:
-            mix = result["optimalLanguageMix"]
-            assert "teluguRatio" in mix
-            assert mix["teluguRatio"]["sweetSpot"] == 0.6
+        mix = result["optimalLanguageMix"]
+        assert mix["teluguRatio"]["sweetSpot"] == 0.6
 
 
 class TestBuildTimingInsights:
@@ -500,16 +433,3 @@ class TestHelpers:
         assert _get_hour_label(22) == "Night"
         assert _get_hour_label(5) == "Night"
         assert _get_hour_label(0) == "Night"
-
-    def test_get_thumbnail_category(self):
-        assert _get_thumbnail_category("humanPresence.hasFace") == "humanPresence"
-        assert _get_thumbnail_category("food.hasFood") == "food"
-        assert _get_thumbnail_category("colors.isBright") == "colors"
-        assert _get_thumbnail_category("textElements.hasText") == "text"
-        assert _get_thumbnail_category("scene.isOutdoor") == "composition"
-        assert _get_thumbnail_category("unknownSection.field") == "composition"
-
-    def test_weighted_avg(self):
-        assert _weighted_avg([]) == 0.0
-        assert _weighted_avg([(10, 1), (20, 1)]) == 15.0
-        assert _weighted_avg([(10, 1), (20, 3)]) == 17.5

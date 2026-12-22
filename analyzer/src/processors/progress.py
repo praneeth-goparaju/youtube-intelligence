@@ -5,6 +5,8 @@ from typing import Any
 
 from ..firebase_client import get_analysis_progress, save_analysis_progress
 
+SAVE_EVERY_N_VIDEOS = 10
+
 
 class ProgressTracker:
     """Track progress of analysis jobs."""
@@ -82,8 +84,7 @@ class ProgressTracker:
 
     def _save(self, force: bool = False) -> None:
         """Save progress to Firestore (batched writes for efficiency)."""
-        # Only write every 10 records to reduce Firestore quota usage, or on force
-        if force or self.processed % 10 == 0:
+        if force or self.processed % SAVE_EVERY_N_VIDEOS == 0:
             save_analysis_progress(self.analysis_type, self.get_stats())
 
     def load(self) -> bool:
@@ -102,7 +103,6 @@ class ProgressTracker:
             self.skipped = data.get("skipped", 0)
             if data.get("startTime"):
                 start_time = datetime.fromisoformat(data["startTime"])
-                # Older progress records store UTC without an explicit offset.
                 self.start_time = (
                     start_time.replace(tzinfo=UTC) if start_time.tzinfo is None else start_time.astimezone(UTC)
                 )

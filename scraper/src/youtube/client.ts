@@ -20,52 +20,31 @@ export function getYoutubeClient(): youtube_v3.Youtube {
   return youtubeClient;
 }
 
-/**
- * Track quota usage
- */
 export function addQuotaUsage(units: number): void {
   quotaUsed += units;
 }
 
-/**
- * Get current quota usage
- */
 export function getQuotaUsed(): number {
   return quotaUsed;
 }
 
-/**
- * Get remaining quota
- */
 export function getQuotaRemaining(): number {
   return config.quota.dailyLimit - quotaUsed;
 }
 
-/**
- * Check if quota is nearly exhausted
- */
 export function isQuotaLow(): boolean {
   if (ignoreQuotaChecks) return false;
   return getQuotaRemaining() <= config.scraper.quotaWarningThreshold;
 }
 
-/**
- * Set whether to ignore quota checks (for --ignore-quota flag)
- */
 export function setIgnoreQuota(ignore: boolean): void {
   ignoreQuotaChecks = ignore;
 }
 
-/**
- * Reset quota counter (for testing or new day)
- */
 export function resetQuotaCounter(): void {
   quotaUsed = 0;
 }
 
-/**
- * Set quota usage (for resuming from progress)
- */
 export function setQuotaUsed(units: number): void {
   quotaUsed = units;
 }

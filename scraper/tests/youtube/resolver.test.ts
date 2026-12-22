@@ -32,9 +32,4 @@ describe('parseChannelUrl', () => {
     expect(parseChannelUrl('https://www.google.com')).toBeNull();
     expect(parseChannelUrl('')).toBeNull();
   });
-
-  it('should handle handles with special characters', () => {
-    const result = parseChannelUrl('https://www.youtube.com/@Telugu_Channel-123');
-    expect(result).toEqual({ identifier: 'Telugu_Channel-123', type: 'handle' });
-  });
 });

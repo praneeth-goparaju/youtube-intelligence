@@ -84,8 +84,8 @@ class TestFindContentGaps:
         analyzer = GapAnalyzer(videos, get_vps)
         result = analyzer.find_content_gaps()
 
-        if len(result["highOpportunity"]) >= 2:
-            assert result["highOpportunity"][0]["opportunityScore"] >= result["highOpportunity"][1]["opportunityScore"]
+        assert len(result["highOpportunity"]) >= 2
+        assert result["highOpportunity"][0]["opportunityScore"] >= result["highOpportunity"][1]["opportunityScore"]
 
     def test_zero_vps_excluded(self):
         videos = [make_video(niche="cooking", vps=0) for _ in range(10)]
@@ -108,17 +108,6 @@ class TestFindContentGaps:
         saturated_topics = [t["topic"] for t in result["saturatedTopics"]]
         assert "cooking" in saturated_topics
 
-    def test_has_avg_views_per_subscriber_field(self):
-        videos = []
-        for _ in range(5):
-            videos.append(make_video(niche="cooking", vps=10.0))
-
-        analyzer = GapAnalyzer(videos, get_vps)
-        result = analyzer.find_content_gaps()
-
-        for opp in result["highOpportunity"]:
-            assert "avgViewsPerSubscriber" in opp
-
 
 class TestAnalyzeKeywordGaps:
     def test_basic_keyword_analysis(self):
@@ -131,8 +120,8 @@ class TestAnalyzeKeywordGaps:
         analyzer = GapAnalyzer(videos, get_vps)
         result = analyzer.analyze_keyword_gaps()
 
-        assert "highValueKeywords" in result
-        assert "totalKeywords" in result
+        assert [kw["keyword"] for kw in result["highValueKeywords"]] == ["biryani"]
+        assert result["totalKeywords"] == 2
 
     def test_secondary_keywords_included(self):
         videos = []
@@ -151,22 +140,7 @@ class TestAnalyzeKeywordGaps:
 
         analyzer = GapAnalyzer(videos, get_vps)
         result = analyzer.analyze_keyword_gaps()
-        # Should NOT iterate char-by-char
-        assert result["totalKeywords"] >= 2
-        # Verify individual keywords are found, not characters
-        all_kws = set()
-        for v in videos:
-            kws = v["title_analysis"]["keywords"]
-            secondary = kws.get("secondaryKeywords", "")
-            if isinstance(secondary, str):
-                for kw in secondary.split(","):
-                    kw = kw.strip().lower()
-                    if kw:
-                        all_kws.add(kw)
-
-        # 'spicy' should be a keyword, 's' should not
-        assert "spicy" in all_kws
-        assert "s" not in all_kws
+        assert result["totalKeywords"] == 4
 
     def test_minimum_keyword_count(self):
         # Only 1 video per keyword
@@ -188,7 +162,7 @@ class TestAnalyzeKeywordGaps:
         analyzer = GapAnalyzer(videos, get_vps)
         result = analyzer.analyze_keyword_gaps()
         # "Biryani" and "biryani" should be normalized to the same keyword
-        assert result["totalKeywords"] >= 1
+        assert result["totalKeywords"] == 1
 
 
 class TestAnalyzeFormatGaps:
@@ -218,8 +192,8 @@ class TestAnalyzeFormatGaps:
         result = analyzer.analyze_format_gaps()
 
         formats = result["formatPerformance"]
-        if len(formats) >= 2:
-            assert formats[0]["viewsMultiplier"] >= formats[1]["viewsMultiplier"]
+        assert len(formats) >= 2
+        assert formats[0]["viewsMultiplier"] >= formats[1]["viewsMultiplier"]
 
     def test_recommended_formats_above_average(self):
         videos = []

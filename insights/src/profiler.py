@@ -11,8 +11,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
+from scipy.stats import fisher_exact
 
-# Metadata fields to skip during profiling
 SKIP_FIELDS = {
     "analyzedAt",
     "modelUsed",
@@ -22,10 +22,8 @@ SKIP_FIELDS = {
     "inputMetadata",
 }
 
-# String fields with too many unique values are not useful as categories
 MAX_CATEGORICAL_VALUES = 20
 
-# Minimum videos for a content type to generate a profile
 MIN_VIDEOS_PER_TYPE = 30
 
 # Max bytes for a Firestore field name (limit is 1500 for full path)
@@ -36,7 +34,6 @@ def _safe_key(key: str) -> str:
     """Truncate a string used as a Firestore field key to stay within path limits."""
     if len(key.encode("utf-8")) <= _MAX_KEY_BYTES:
         return key
-    # Truncate by chars until under byte limit
     truncated = key
     while len(truncated.encode("utf-8")) > _MAX_KEY_BYTES - 3:
         truncated = truncated[:-1]
@@ -45,6 +42,9 @@ def _safe_key(key: str) -> str:
 
 def compute_confidence(sample_size: int) -> str:
     """Classify statistical confidence based on sample size.
+
+    Profiles pass the size of the smaller group, the top 10%, because that group limits how much a
+    comparison can show: a 30-video content type has only about 3 top videos.
 
     Returns:
         'low' (<10), 'medium' (10-50), 'high' (50+)
@@ -56,13 +56,18 @@ def compute_confidence(sample_size: int) -> str:
     return "high"
 
 
-def is_significant(all_rate: float, top_rate: float, threshold: float = 0.05) -> bool:
-    """Check if the difference between all and top10 rates is significant.
-
-    Uses a simple absolute difference threshold — if the top10 rate differs
-    from the all rate by more than the threshold, the difference is significant.
-    """
-    return abs(top_rate - all_rate) > threshold
+def _differs_from_rest(
+    rest_hits: int, all_count: int, top_hits: int, top_count: int, alpha: float = 0.05, min_difference: float = 0.05
+) -> bool:
+    rest_count = all_count - top_count
+    if top_count <= 0 or rest_count <= 0:
+        return False
+    rest_hits = min(max(rest_hits, 0), rest_count)
+    all_rate = (rest_hits + top_hits) / all_count
+    if abs(top_hits / top_count - all_rate) <= min_difference:
+        return False
+    _, p_value = fisher_exact([[top_hits, top_count - top_hits], [rest_hits, rest_count - rest_hits]])
+    return bool(p_value < alpha)
 
 
 def compute_recency_weight(published_at: str | datetime, half_life_days: float = 365.0) -> float:
@@ -79,7 +84,6 @@ def compute_recency_weight(published_at: str | datetime, half_life_days: float =
         if isinstance(published_at, datetime):
             pub_date = published_at
         elif isinstance(published_at, str):
-            # Handle both Z and +00:00 suffixes
             dt_str = published_at.replace("Z", "+00:00")
             pub_date = datetime.fromisoformat(dt_str)
         else:
@@ -122,7 +126,6 @@ def compute_feature_profile(
     all_values = _collect_values(all_analyses)
     top_values = _collect_values(top_analyses)
 
-    # Collect per-index weights aligned to each path
     all_path_weights = None
     top_path_weights = None
     if all_weights is not None:
@@ -174,7 +177,6 @@ def compute_timing_profile(videos: list[dict], get_vps) -> dict[str, Any]:
         if hour is not None and vps > 0:
             hour_views[hour].append(vps)
 
-    # Compute day stats
     best_days = []
     for day, vps_list in day_views.items():
         if len(vps_list) < 5:
@@ -188,7 +190,6 @@ def compute_timing_profile(videos: list[dict], get_vps) -> dict[str, Any]:
         )
     best_days.sort(key=lambda x: x["avgViewsPerSubscriber"], reverse=True)
 
-    # Compute hour stats
     best_hours = []
     for hour, vps_list in hour_views.items():
         if len(vps_list) < 5:
@@ -228,7 +229,6 @@ def compute_feature_correlations(
     all_values = _collect_values(all_analyses)
     top_values = _collect_values(top_analyses)
 
-    # Find boolean features with highest lift
     bool_lifts = []
     for path, values in all_values.items():
         clean = [v for v in values if isinstance(v, bool)]
@@ -237,7 +237,7 @@ def compute_feature_correlations(
 
         all_rate = sum(1 for v in clean if v) / len(clean)
         if all_rate < 0.01:
-            continue  # Skip near-zero rates
+            continue
 
         top_clean = [v for v in top_values.get(path, []) if isinstance(v, bool)]
         if not top_clean:
@@ -253,7 +253,6 @@ def compute_feature_correlations(
     if len(top_features) < 2:
         return []
 
-    # Build per-analysis boolean vectors for top features
     def _get_bool_vectors(analyses, features):
         vectors = []
         for analysis in analyses:
@@ -268,7 +267,6 @@ def compute_feature_correlations(
     all_vectors = _get_bool_vectors(all_analyses, top_features)
     top_vectors = _get_bool_vectors(top_analyses, top_features)
 
-    # Compute pairwise co-occurrence
     pairs = []
     for i in range(len(top_features)):
         for j in range(i + 1, len(top_features)):
@@ -331,7 +329,6 @@ def _traverse(obj: Any, prefix: str, collected: dict[str, list]):
             path = f"{prefix}.{key}" if prefix else key
             _traverse(value, path, collected)
     elif isinstance(obj, list):
-        # Store entire list as a leaf value for list-level stats
         collected[prefix].append(obj)
     else:
         collected[prefix].append(obj)
@@ -347,7 +344,6 @@ def _compute_stats(
     all_clean = [v for v in all_values if v is not None]
     top_clean = [v for v in top_values if v is not None]
 
-    # Also filter weights to match clean values
     if all_weights is not None:
         all_w_clean = [w for v, w in zip(all_values, all_weights, strict=False) if v is not None]
     else:
@@ -376,13 +372,13 @@ def _compute_stats(
 
 def _bool_stats(all_vals: list[bool], top_vals: list[bool]) -> dict:
     """Boolean feature: rate of True in all vs top 10%."""
-    all_rate = sum(1 for v in all_vals if v) / len(all_vals) if all_vals else 0
-    top_rate = sum(1 for v in top_vals if v) / len(top_vals) if top_vals else 0
+    all_hits = sum(1 for v in all_vals if v)
+    top_hits = sum(1 for v in top_vals if v)
     return {
-        "all": round(all_rate, 3),
-        "top10": round(top_rate, 3),
-        "confidence": compute_confidence(len(all_vals)),
-        "significant": is_significant(all_rate, top_rate),
+        "all": round(all_hits / len(all_vals), 3) if all_vals else 0,
+        "top10": round(top_hits / len(top_vals), 3) if top_vals else 0,
+        "confidence": compute_confidence(len(top_vals)),
+        "significant": _differs_from_rest(all_hits - top_hits, len(all_vals), top_hits, len(top_vals)),
     }
 
 
@@ -403,7 +399,7 @@ def _numeric_stats(
     return {
         "all_avg": round(all_avg, 2),
         "top10_avg": round(top_avg, 2),
-        "confidence": compute_confidence(len(all_vals)),
+        "confidence": compute_confidence(len(top_vals)),
     }
 
 
@@ -414,7 +410,7 @@ def _categorical_stats(all_vals: list[str], top_vals: list[str]) -> dict | None:
     """
     unique = set(all_vals)
     if len(unique) > MAX_CATEGORICAL_VALUES:
-        return None  # Too many unique values — likely free text
+        return None
 
     all_total = len(all_vals)
     top_total = len(top_vals)
@@ -427,7 +423,7 @@ def _categorical_stats(all_vals: list[str], top_vals: list[str]) -> dict | None:
     return {
         "all": all_dist,
         "top10": top_dist,
-        "confidence": compute_confidence(all_total),
+        "confidence": compute_confidence(top_total),
     }
 
 
@@ -439,15 +435,14 @@ def _list_stats(all_vals: list[list], top_vals: list[list]) -> dict:
     result = {
         "all_avg_count": round(all_avg_len, 2),
         "top10_avg_count": round(top_avg_len, 2),
-        "confidence": compute_confidence(len(all_vals)),
+        "confidence": compute_confidence(len(top_vals)),
     }
 
-    # Item frequency for string items
     all_items = [item for sublist in all_vals for item in sublist if isinstance(item, str)]
 
     if all_items:
         top_items = [item for sublist in top_vals for item in sublist if isinstance(item, str)]
-        all_total = len(all_vals)  # Number of videos, not items
+        all_total = len(all_vals)
         top_total = len(top_vals)
         all_counter = Counter(all_items)
         top_counter = Counter(top_items)
@@ -484,6 +479,6 @@ def _set_nested(d: dict, path: str, value: Any):
         if key not in current:
             current[key] = {}
         elif not isinstance(current[key], dict):
-            return  # Path conflict, skip
+            return
         current = current[key]
     current[keys[-1]] = value

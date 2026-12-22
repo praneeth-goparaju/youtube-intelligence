@@ -10,9 +10,6 @@ export interface ThumbnailResult {
   error?: string;
 }
 
-/**
- * Process thumbnails for a batch of videos
- */
 export async function processThumbnailBatch(
   videoIds: string[],
   channelId: string,
@@ -60,9 +57,6 @@ export async function processThumbnailBatch(
   return results;
 }
 
-/**
- * Process channel thumbnail
- */
 export async function processChannelThumbnail(
   channelId: string,
   thumbnailUrl: string
@@ -79,9 +73,6 @@ export async function processChannelThumbnail(
   }
 }
 
-/**
- * Get statistics from thumbnail processing results
- */
 export function getThumbnailStats(results: ThumbnailResult[]): {
   total: number;
   successful: number;

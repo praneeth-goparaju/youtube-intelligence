@@ -15,7 +15,6 @@ import { getQuotaUsed, setQuotaUsed } from '../youtube/client.js';
  */
 function getPacificDate(): string {
   const now = new Date();
-  // Convert to Pacific Time
   const ptOptions: Intl.DateTimeFormatOptions = {
     timeZone: 'America/Los_Angeles',
     year: 'numeric',
@@ -23,7 +22,7 @@ function getPacificDate(): string {
     day: '2-digit',
   };
   const ptDate = new Intl.DateTimeFormat('en-CA', ptOptions).format(now);
-  return ptDate; // Returns YYYY-MM-DD format
+  return ptDate;
 }
 
 /**
@@ -34,8 +33,6 @@ export async function loadSavedQuota(): Promise<number> {
   const allProgress = await getAllProgress();
   const today = getPacificDate();
 
-  // Find the maximum quota usage from today across all progress records
-  // This ensures we don't undercount if multiple channels were processed
   let maxQuota = 0;
   for (const progress of allProgress) {
     if (progress.quotaDate === today && typeof progress.quotaUsed === 'number') {
@@ -50,9 +47,6 @@ export async function loadSavedQuota(): Promise<number> {
   return maxQuota;
 }
 
-/**
- * Save current quota usage to a progress record
- */
 export async function saveQuotaToProgress(channelId: string): Promise<void> {
   const progress = await getProgress(channelId);
   if (!progress) return;
@@ -64,9 +58,6 @@ export async function saveQuotaToProgress(channelId: string): Promise<void> {
   await saveProgress(progress);
 }
 
-/**
- * Get or create progress for a channel
- */
 export async function getOrCreateProgress(
   channelId: string,
   channelTitle: string,
@@ -84,9 +75,6 @@ export async function getOrCreateProgress(
   return progress;
 }
 
-/**
- * Update progress status
- */
 export async function updateProgressStatus(
   channelId: string,
   status: ProgressStatus,
@@ -110,9 +98,6 @@ export async function updateProgressStatus(
   await saveProgress(progress);
 }
 
-/**
- * Update progress after processing videos
- */
 export async function updateProgressVideos(
   channelId: string,
   videosProcessed: number,
@@ -127,16 +112,12 @@ export async function updateProgressVideos(
   progress.lastPlaylistPageToken = nextPageToken;
   progress.lastProcessedAt = Timestamp.now();
 
-  // Also save quota for resume capability
   progress.quotaUsed = getQuotaUsed();
   progress.quotaDate = getPacificDate();
 
   await saveProgress(progress);
 }
 
-/**
- * Update progress after downloading thumbnails
- */
 export async function updateProgressThumbnails(
   channelId: string,
   thumbnailsDownloaded: number
@@ -150,9 +131,6 @@ export async function updateProgressThumbnails(
   await saveProgress(progress);
 }
 
-/**
- * Update progress phase
- */
 export async function updateProgressPhase(
   channelId: string,
   phase: ProgressPhase
@@ -166,9 +144,6 @@ export async function updateProgressPhase(
   await saveProgress(progress);
 }
 
-/**
- * Get summary of all channel progress
- */
 export async function getProgressSummary(): Promise<{
   completed: number;
   inProgress: number;
@@ -187,9 +162,6 @@ export async function getProgressSummary(): Promise<{
   };
 }
 
-/**
- * Get channels that need processing
- */
 export async function getChannelsToProcess(
   channelIds: string[]
 ): Promise<{
@@ -285,9 +257,6 @@ export async function updateProgressForRefresh(
   await saveProgress(progress);
 }
 
-/**
- * Check if a channel is already completed
- */
 export async function isChannelCompleted(channelId: string): Promise<boolean> {
   const progress = await getProgress(channelId);
   return progress?.status === 'completed';

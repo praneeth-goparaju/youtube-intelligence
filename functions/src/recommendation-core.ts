@@ -1,10 +1,3 @@
-/**
- * Shared recommendation logic used by both the Functions engine and CLI.
- *
- * Contains pure functions that don't depend on Firebase Functions context,
- * making them usable in any TypeScript environment.
- */
-
 import type {
   ContentType,
   Insights,
@@ -29,10 +22,6 @@ import {
   isRecord, isStringArray, isTitles, isThumbnail, isPosting, isPrediction,
   isProduction, isOptimalTiming, parseSection,
 } from './response-validation';
-
-// ============================================
-// Input Sanitization
-// ============================================
 
 export const MAX_TOPIC_LENGTH = 200;
 export const MAX_ANGLE_LENGTH = 500;
@@ -92,13 +81,6 @@ export function escapeForPrompt(input: string): string {
     .slice(0, 500);
 }
 
-// ============================================
-// Context & Prompt Building
-// ============================================
-
-/**
- * Build context string from insights data for the Gemini prompt.
- */
 export function buildContext(insights: Insights): string {
   const parts: string[] = [];
 
@@ -154,9 +136,6 @@ export function buildContext(insights: Insights): string {
   return parts.join('\n');
 }
 
-/**
- * Build the Gemini prompt for recommendation generation.
- */
 export function buildPrompt(
   topic: string,
   type: ContentType,
@@ -312,10 +291,6 @@ Requirements:
 Respond ONLY with valid JSON. No markdown, no explanation, no wrapping.`;
 }
 
-// ============================================
-// Tag & Prediction Helpers
-// ============================================
-
 /**
  * Validate and complete tag recommendations, filling missing fields with defaults.
  */
@@ -381,9 +356,6 @@ export function getPostingRecommendation(insights: Insights): PostingRecommendat
   return DEFAULT_POSTING;
 }
 
-/**
- * Generate performance prediction based on content type and insights.
- */
 export function generatePrediction(
   topic: string,
   type: ContentType,
@@ -431,13 +403,6 @@ export function generatePrediction(
   };
 }
 
-// ============================================
-// Template-Based Generation
-// ============================================
-
-/**
- * Generate title recommendations from templates.
- */
 export function generateTitlesFromTemplates(
   topic: string,
   type: ContentType,
@@ -477,9 +442,6 @@ export function generateTitlesFromTemplates(
   };
 }
 
-/**
- * Generate thumbnail recommendation from templates.
- */
 export function generateThumbnailFromTemplates(topic: string, type: ContentType): ThumbnailRecommendation {
   const spec: ThumbnailRecommendation = JSON.parse(JSON.stringify(THUMBNAIL_SPECS[type]));
 
@@ -490,9 +452,6 @@ export function generateThumbnailFromTemplates(topic: string, type: ContentType)
   return spec;
 }
 
-/**
- * Generate tags from templates.
- */
 export function generateTagsFromTemplates(topic: string, type: ContentType): TagRecommendations {
   const defaults = DEFAULT_TAGS[type];
   const topicLower = topic.toLowerCase();
@@ -517,9 +476,6 @@ export function generateTagsFromTemplates(topic: string, type: ContentType): Tag
   return selectTags({ primary, secondary, telugu, longtail, brand: [] });
 }
 
-/**
- * Generate a complete recommendation from templates (fallback).
- */
 export function generateFromTemplates(
   topic: string,
   type: ContentType,
@@ -544,13 +500,6 @@ export function generateFromTemplates(
   };
 }
 
-// ============================================
-// Idea Generation
-// ============================================
-
-/**
- * Build context string with all content gap data for idea generation.
- */
 export function buildIdeasContext(insights: Insights): string {
   const parts: string[] = [];
 
@@ -599,9 +548,6 @@ export function buildIdeasContext(insights: Insights): string {
   return parts.join('\n');
 }
 
-/**
- * Build Gemini prompt for idea generation.
- */
 export function buildIdeasPrompt(type: ContentType | undefined, context: string): string {
   const typeConstraint = type
     ? `\nIMPORTANT: All ideas MUST be for content type "${type}". Set suggestedType to "${type}" for every idea.`
@@ -635,9 +581,6 @@ Return a JSON object: { "ideas": [ { "topic": "...", "angle": "...", "whyItWorks
 Respond ONLY with valid JSON. No markdown, no explanation, no wrapping.`;
 }
 
-/**
- * Template-based fallback for idea generation (no AI).
- */
 export function generateIdeasFromTemplates(
   type: ContentType | undefined,
   insights: Insights
@@ -666,7 +609,6 @@ export function generateIdeasFromTemplates(
     });
   }
 
-  // If we have fewer than 5 ideas from gaps, pad with keyword-based ideas
   if (ideas.length < 5 && keywords.length > 0) {
     for (const kw of keywords.slice(0, 5 - ideas.length)) {
       ideas.push({

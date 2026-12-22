@@ -21,54 +21,42 @@ export interface CalculatedMetrics {
 }
 
 export interface Video {
-  // Identifiers
   videoId: string;
   channelId: string;
 
-  // Basic Info
   title: string;
   description: string;
   publishedAt: Timestamp;
 
-  // Thumbnails
   thumbnails: VideoThumbnails;
   thumbnailStoragePath: string;
 
-  // Duration
   duration: string;
   durationSeconds: number;
 
-  // Statistics
   viewCount: number;
   likeCount: number;
   commentCount: number;
 
-  // Tags
   tags: string[];
 
-  // Metadata
   categoryId: string;
   categoryName: string;
   defaultLanguage: string | null;
   defaultAudioLanguage: string | null;
   madeForKids: boolean;
 
-  // Content Details
   definition: string;
   caption: boolean;
   licensedContent: boolean;
 
-  // Topic Details
   topicCategories: string[];
 
-  // Derived Fields
   isShort: boolean;
   videoUrl: string;
 
-  // Scraping Info
   scrapedAt: Timestamp;
 
-  // Calculated Metrics
   calculated: CalculatedMetrics;
 }
 

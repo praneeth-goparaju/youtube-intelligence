@@ -6,7 +6,6 @@ import firebase_admin
 from firebase_admin import firestore, storage
 from google.cloud.firestore_v1 import FieldFilter
 
-# shared module path is set up by config.py (imported above)
 from shared.constants import COLLECTION_BATCH_JOBS
 from shared.firebase_utils import get_firebase_credentials
 
@@ -46,9 +45,6 @@ def get_bucket():
     return _bucket
 
 
-# ===== Channel Operations =====
-
-
 def get_all_channels() -> list[dict[str, Any]]:
     """Get channels with analyzeEnabled == True from Firestore.
 
@@ -74,9 +70,6 @@ def get_channel(channel_id: str) -> dict[str, Any] | None:
     if doc.exists:
         return {"id": doc.id, **doc.to_dict()}
     return None
-
-
-# ===== Video Operations =====
 
 
 def get_unanalyzed_videos(channel_id: str, analysis_type: str, limit: int = 100) -> list[dict[str, Any]]:
@@ -115,25 +108,22 @@ def get_unanalyzed_videos_paginated(
     last_doc = None
 
     while len(unanalyzed) < limit:
-        # Build paginated query
         query = videos_ref.order_by("__name__").limit(page_size)
         if last_doc is not None:
             query = query.start_after(last_doc)
 
         docs = list(query.stream())
         if not docs:
-            break  # No more videos
+            break
 
         last_doc = docs[-1]
 
-        # Filter out Shorts and build lookup
         candidates = {}
         for video_doc in docs:
             video_data = video_doc.to_dict()
             if not video_data.get("isShort", False):
                 candidates[video_doc.id] = video_data
 
-        # Batch check analysis status for all candidates in this page
         if candidates:
             refs = [videos_ref.document(vid).collection("analysis").document(analysis_type) for vid in candidates]
             analyzed_ids = set()
@@ -147,7 +137,6 @@ def get_unanalyzed_videos_paginated(
                 if vid not in analyzed_ids:
                     unanalyzed.append({"id": vid, **video_data})
 
-        # If we got fewer docs than page_size, we've reached the end
         if len(docs) < page_size:
             break
 
@@ -181,9 +170,6 @@ def get_channel_video_texts(channel_id: str) -> dict[str, dict[str, str]]:
     return result
 
 
-# ===== Analysis Operations =====
-
-
 def save_analysis(channel_id: str, video_id: str, analysis_type: str, data: dict[str, Any]) -> None:
     """Save analysis results for a video."""
     db = get_db()
@@ -213,17 +199,11 @@ def has_analysis(channel_id: str, video_id: str, analysis_type: str) -> bool:
     return doc.exists
 
 
-# ===== Storage Operations =====
-
-
 def download_thumbnail(storage_path: str) -> bytes:
     """Download thumbnail from storage as bytes."""
     bucket = get_bucket()
     blob = bucket.blob(storage_path)
     return blob.download_as_bytes()
-
-
-# ===== Progress Tracking =====
 
 
 def save_analysis_progress(analysis_type: str, data: dict[str, Any]) -> None:
@@ -239,9 +219,6 @@ def get_analysis_progress(analysis_type: str) -> dict[str, Any] | None:
     if doc.exists:
         return doc.to_dict()
     return None
-
-
-# ===== Batch Job Operations =====
 
 
 def save_batch_job(job_id: str, data: dict[str, Any]) -> None:
@@ -341,14 +318,11 @@ def get_analyzed_video_ids(channel_id: str, analysis_type: str, video_ids: list[
     db = get_db()
     videos_ref = db.collection("channels").document(channel_id).collection("videos")
 
-    # Build refs for all analysis docs we want to check
     refs = [videos_ref.document(vid).collection("analysis").document(analysis_type) for vid in video_ids]
 
-    # get_all fetches all refs in batched RPCs (internally batches by ~100)
     analyzed = set()
     for doc_snapshot in db.get_all(refs, field_paths=[]):
         if doc_snapshot.exists:
-            # Path: channels/{ch}/videos/{vid}/analysis/{type} — video ID is 4th segment from end
             analyzed.add(doc_snapshot.reference.parent.parent.id)
 
     return analyzed

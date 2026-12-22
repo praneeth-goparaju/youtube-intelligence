@@ -10,11 +10,10 @@ from typing import Any
 
 import numpy as np
 
-# Configuration constants
 MIN_VIDEOS_FOR_TOPIC = 3
 MIN_VIDEOS_FOR_KEYWORD = 2
-SATURATION_THRESHOLD = 0.1  # Topics with >10% of videos are saturated
-KEYWORD_OPPORTUNITY_THRESHOLD = 0.1  # Keywords in <10% of videos
+SATURATION_THRESHOLD = 0.1
+KEYWORD_OPPORTUNITY_THRESHOLD = 0.1
 
 
 class GapAnalyzer:
@@ -58,7 +57,6 @@ class GapAnalyzer:
             video_count = len(vps_list)
             share = video_count / total_videos if total_videos > 0 else 0
 
-            # High opportunity: high viewsPerSub, low competition
             opportunity_score = avg_vps / (video_count + 1)
 
             opportunities.append(

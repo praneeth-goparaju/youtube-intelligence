@@ -6,7 +6,7 @@ Scrapes YouTube channel data, analyzes thumbnails and titles with Gemini, finds 
 |-------|-----------|--------------|
 | 1. Scraper | `scraper/` (TypeScript) | Collects channel and video data from the YouTube Data API v3 into Firestore, thumbnails into Storage |
 | 2. Analyzer | `analyzer/` (Python) | Gemini 2.5 Flash analysis of each thumbnail and of each title + description, in sync or Batch API mode |
-| 3. Insights | `insights/` (Python) | Per-content-type profiles comparing all videos with the top 10% by views per subscriber, plus content gaps |
+| 3. Insights | `insights/` (Python) | Per-content-type profiles comparing all videos with the top 10% by views per subscriber (compared with videos of the same age), plus content gaps |
 | 4. Recommender | `functions/` (TypeScript) | Recommendations and video ideas from the insights, as a CLI and as Firebase Functions |
 
 Each phase reads the previous phase's output from Firestore.

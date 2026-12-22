@@ -12,7 +12,6 @@ from google.genai import types
 
 from ..config import config, logger
 
-# Terminal states for batch jobs
 COMPLETED_STATES = {
     "JOB_STATE_SUCCEEDED",
     "JOB_STATE_FAILED",
@@ -20,7 +19,6 @@ COMPLETED_STATES = {
     "JOB_STATE_EXPIRED",
 }
 
-# Client singleton
 _client: genai.Client | None = None
 
 
@@ -179,7 +177,6 @@ def download_result_file(file_name: str, output_path: str) -> str:
         The local output path.
     """
     client = get_client()
-    # Download the file content
     response = client.files.download(file=file_name)
     with open(output_path, "wb") as f:
         f.write(response)

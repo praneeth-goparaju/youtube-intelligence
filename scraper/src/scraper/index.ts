@@ -53,9 +53,6 @@ export function parseChannelsConfig(value: unknown): ChannelsConfig {
   return { channels, settings: { maxVideosPerChannel, includeShorts, includePrivate, skipShortThumbnails } };
 }
 
-/**
- * Load channels configuration from file
- */
 export function loadChannelsConfig(): ChannelsConfig {
   try {
     const content = readFileSync(config.paths.channelsConfig, 'utf-8');
@@ -72,10 +69,6 @@ export function loadChannelsConfig(): ChannelsConfig {
   }
 }
 
-/**
- * Derive a stable Firestore-safe ID from a channel URL for logging failures
- * when the channelId couldn't be resolved.
- */
 function urlToProgressId(url: string): string {
   try {
     const u = new URL(url);
@@ -85,7 +78,6 @@ function urlToProgressId(url: string): string {
   }
 }
 
-/** Process durable metadata and any missing thumbnails before advancing progress. */
 async function processVideoBatch(
   channelId: string,
   videoIds: string[],
@@ -115,9 +107,6 @@ async function processVideoBatch(
   };
 }
 
-/**
- * Process a single channel
- */
 export async function processChannel(
   input: ChannelInput,
   settings: ChannelsConfig['settings']
@@ -133,13 +122,11 @@ export async function processChannel(
   let thumbnailsDownloaded = 0;
 
   try {
-    // Step 1: Resolve channel URL to ID
     logger.info(`Resolving URL: ${input.url}`);
     const resolved = await resolveChannelUrl(input.url);
     channelId = resolved.channelId;
     logger.success(`Resolved to channel ID: ${channelId} (${resolved.quotaCost} quota)`);
 
-    // Step 2: Check for existing progress
     const existingProgress = await getProgress(channelId);
     if (existingProgress?.status === 'completed' && existingProgress.lastCompletedPlaylistVideoId !== undefined) {
       logger.info(`Channel already completed, skipping: ${channelId}`);
@@ -150,12 +137,9 @@ export async function processChannel(
       };
     }
 
-    // Older checkpoints may refer to unsaved IDs or unfinished thumbnails.
-    // Re-enumerate from the beginning and skip only work present in Firestore.
     videosProcessed = await getVideoCount(channelId);
     thumbnailsDownloaded = await getThumbnailCount(channelId);
 
-    // Step 3: Fetch channel details
     logger.info('Fetching channel details...');
     const channelData = await getChannelDetails(channelId);
     if (!channelData) {
@@ -170,7 +154,6 @@ export async function processChannel(
       'Total Views': formatNumber(channelInfo.viewCount),
     });
 
-    // Step 4: Download and save channel thumbnail
     const channelThumbnailPath = await processChannelThumbnail(channelId, channelInfo.thumbnailUrl);
     const channel = {
       ...channelInfo,
@@ -178,7 +161,6 @@ export async function processChannel(
     };
     await saveChannel(channel);
 
-    // Step 5: Initialize or update progress
     await getOrCreateProgress(
       channelId,
       channel.channelTitle,
@@ -188,7 +170,6 @@ export async function processChannel(
 
     await updateProgressStatus(channelId, 'in_progress');
 
-    // Step 6: Fetch all videos from uploads playlist
     const uploadsPlaylistId = getUploadsPlaylistId(channelId);
     logger.info(`Fetching videos from playlist: ${uploadsPlaylistId}`);
 
@@ -196,7 +177,6 @@ export async function processChannel(
     let allVideoIds: string[] = [];
     let totalFetched = 0;
 
-    // Get playlist pages
     while (true) {
       if (isQuotaLow()) {
         logger.warn('Quota running low, saving progress...');
@@ -224,7 +204,6 @@ export async function processChannel(
       await delay(config.scraper.apiDelayMs);
     }
 
-    // Apply max videos limit if set
     if (settings.maxVideosPerChannel && allVideoIds.length > settings.maxVideosPerChannel) {
       allVideoIds = allVideoIds.slice(0, settings.maxVideosPerChannel);
     }
@@ -273,11 +252,9 @@ export async function processChannel(
 
     try {
       if (channelId) {
-        // Channel resolved but failed later — save to scrape_progress
         await getOrCreateProgress(channelId, input.url, input.url, 0);
         await updateProgressStatus(channelId, 'failed', errorMessage);
       } else {
-        // URL resolution failed — save to unresolved_channels
         const unresolvedId = urlToProgressId(input.url);
         const existing = await getUnresolvedChannel(unresolvedId);
         const now = Timestamp.now();
@@ -396,13 +373,11 @@ export async function refreshChannel(
   let channelId: string | undefined;
 
   try {
-    // Step 1: Resolve channel URL to ID
     logger.info(`Resolving URL: ${input.url}`);
     const resolved = await resolveChannelUrl(input.url);
     channelId = resolved.channelId;
     logger.success(`Resolved to channel ID: ${channelId} (${resolved.quotaCost} quota)`);
 
-    // Step 2: Only refresh completed channels
     const existingProgress = await getProgress(channelId);
     if (!existingProgress || existingProgress.status !== 'completed') {
       const reason = !existingProgress ? 'never scraped' : `status: ${existingProgress.status}`;
@@ -410,7 +385,6 @@ export async function refreshChannel(
       return { success: true, channelId, videosRefreshed: 0 };
     }
 
-    // Step 3: Refresh channel metadata (subscriber count needed for viewsPerSubscriber)
     logger.info('Refreshing channel metadata...');
     const channelData = await getChannelDetails(channelId);
     if (!channelData) {
@@ -423,7 +397,6 @@ export async function refreshChannel(
 
     await saveChannel(channelInfo);
 
-    // Step 4: Get all existing video IDs from Firestore
     logger.info('Fetching video IDs from Firestore...');
     const allVideoIds = await getAllVideoIdsForChannel(channelId);
     logger.success(`Found ${allVideoIds.length} videos to refresh`);
@@ -433,8 +406,6 @@ export async function refreshChannel(
       return { success: true, channelId, videosRefreshed: 0 };
     }
 
-    // Step 5: Fetch current stats from YouTube API in batches of 50,
-    // running up to 5 concurrent requests per wave to speed up refresh
     const CONCURRENT_BATCHES = 5;
     const videoChunks = chunk(allVideoIds, config.scraper.batchSize);
     const waves = chunk(videoChunks, CONCURRENT_BATCHES);
@@ -498,7 +469,6 @@ export async function refreshChannel(
       };
     }
 
-    // Step 6: Update progress
     await updateProgressForRefresh(channelId, videosRefreshed);
 
     logger.success(`Refresh complete: ${channelInfo.channelTitle}`);
@@ -515,9 +485,6 @@ export async function refreshChannel(
   }
 }
 
-/**
- * Run the main scraper
- */
 export async function runScraper(options: { updateMode?: boolean; refreshMode?: boolean; ignoreQuota?: boolean } = {}): Promise<void> {
   const { updateMode = false, refreshMode = false, ignoreQuota = false } = options;
   const startTime = Date.now();
@@ -531,17 +498,14 @@ export async function runScraper(options: { updateMode?: boolean; refreshMode?: 
   logger.info(`Phase 1: ${modeLabel}`);
   logger.divider();
 
-  // Initialize Firebase
   logger.info('Initializing Firebase...');
   initializeFirebase();
   logger.success('Connected to Firebase');
 
-  // Load channels config
   logger.info('Loading channels configuration...');
   const channelsConfig = loadChannelsConfig();
   logger.success(`Loaded ${channelsConfig.channels.length} channels`);
 
-  // Get progress summary
   const progressSummary = await getProgressSummary();
   logger.info('Progress Status:');
   logger.stats({
@@ -552,13 +516,11 @@ export async function runScraper(options: { updateMode?: boolean; refreshMode?: 
     'Total Videos Scraped': formatNumber(progressSummary.totalVideos),
   });
 
-  // Apply ignore-quota flag
   if (ignoreQuota) {
     setIgnoreQuota(true);
     logger.warn('--ignore-quota: skipping saved quota restoration and disabling quota checks');
   }
 
-  // Load saved quota from previous session (if same day)
   if (!ignoreQuota) {
     const savedQuota = await loadSavedQuota();
     if (savedQuota > 0) {
@@ -570,7 +532,6 @@ export async function runScraper(options: { updateMode?: boolean; refreshMode?: 
   logger.info(`API Quota: ${formatNumber(getQuotaRemaining())} units available`);
   logger.divider();
 
-  // Process channels
   let totalVideos = 0;
   let totalThumbnails = 0;
   let totalVideosRefreshed = 0;
@@ -580,7 +541,6 @@ export async function runScraper(options: { updateMode?: boolean; refreshMode?: 
   for (let i = 0; i < channelsConfig.channels.length; i++) {
     const channelInput = channelsConfig.channels[i];
 
-    // Check quota before processing
     if (isQuotaLow()) {
       logger.warn('API quota nearly exhausted. Stopping.');
       break;
@@ -644,7 +604,6 @@ export async function runScraper(options: { updateMode?: boolean; refreshMode?: 
     logger.divider();
   }
 
-  // Print summary
   const duration = Date.now() - startTime;
   const summaryStats: Record<string, string | number> = {
     'Duration': formatDuration(Math.floor(duration / 1000)),

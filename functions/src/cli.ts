@@ -2,9 +2,6 @@
 /**
  * CLI for running recommendations locally.
  *
- * Uses shared logic from recommendation-core.ts (same as the Functions engine)
- * with CLI-specific Firebase and Gemini initialization.
- *
  * Usage: npx tsx src/cli.ts --topic "Biryani" --type recipe
  */
 
@@ -44,12 +41,7 @@ import { generateThumbnails } from './thumbnail-gen';
 import { parseIdeas } from './response-validation';
 import { generateGeminiJson, GEMINI_MODEL } from './gemini-client';
 
-// ============================================
-// Environment Setup
-// ============================================
-
 function loadEnv(): void {
-  // Try to load .env from project root
   const envPaths = [
     path.join(__dirname, '../../.env'),
     path.join(__dirname, '../../../.env'),
@@ -75,10 +67,6 @@ function loadEnv(): void {
 }
 
 loadEnv();
-
-// ============================================
-// Firebase Setup (for CLI)
-// ============================================
 
 function initFirebase(): admin.firestore.Firestore {
   if (!admin.apps.length) {
@@ -143,10 +131,6 @@ function getInsightsVersion(insights: Insights): string | null {
   return insights.thumbnails?.generatedAt || null;
 }
 
-// ============================================
-// Gemini Setup (for CLI)
-// ============================================
-
 let geminiClient: GoogleGenAI | undefined;
 
 function getGeminiClient(): GoogleGenAI {
@@ -162,11 +146,6 @@ function getGeminiClient(): GoogleGenAI {
 async function generateWithGemini(prompt: string): Promise<string> {
   return generateGeminiJson(getGeminiClient(), prompt);
 }
-
-// ============================================
-// CLI Recommendation Engine
-// Uses shared logic from recommendation-core.ts
-// ===========================================
 
 class CLIRecommendationEngine {
   private insights: Insights = {};
@@ -184,7 +163,6 @@ class CLIRecommendationEngine {
   async generateRecommendation(request: RecommendationRequest): Promise<RecommendationResponse> {
     const { topic, type = 'recipe', angle, audience = 'Telugu audience' } = request;
 
-    // Sanitize inputs (shared function)
     const safeTopic = sanitizeInput(topic, MAX_TOPIC_LENGTH);
     const safeAngle = sanitizeInput(angle, MAX_ANGLE_LENGTH);
     const safeAudience = sanitizeInput(audience, MAX_AUDIENCE_LENGTH);
@@ -271,7 +249,6 @@ class CLIRecommendationEngine {
     angle: string | undefined,
     audience: string
   ): Promise<RecommendationResponse> {
-    // Use shared context and prompt building
     const context = buildContext(this.insights);
     const prompt = buildPrompt(topic, type, angle, audience, context);
     const responseText = await generateWithGemini(prompt);
@@ -286,10 +263,6 @@ class CLIRecommendationEngine {
     }
   }
 }
-
-// ============================================
-// CLI Argument Parsing
-// ============================================
 
 interface CLIArgs extends RecommendationRequest {
   output?: string;
@@ -383,10 +356,6 @@ Environment Variables (in .env):
 `);
 }
 
-// ============================================
-// Main Entry Point
-// ============================================
-
 async function main(): Promise<void> {
   const args = parseArgs();
 
@@ -397,7 +366,6 @@ async function main(): Promise<void> {
 
   const engine = new CLIRecommendationEngine();
 
-  // Ideas mode: no topic required
   if (args.ideas) {
     try {
       const response = await engine.generateIdeas(args.type);
@@ -434,7 +402,6 @@ async function main(): Promise<void> {
       fs.writeFileSync(args.output, output);
       console.log(`\n✓ Recommendation saved to: ${args.output}`);
     } else {
-      // Generate thumbnails unless skipped
       let thumbnailPaths: string[] | undefined;
       if (!args.noThumbnail) {
         console.log('\nGenerating AI thumbnails...');
@@ -448,7 +415,6 @@ async function main(): Promise<void> {
         }
       }
 
-      // Print formatted output
       console.log(formatRecommendation(recommendation, thumbnailPaths));
     }
   } catch (error) {

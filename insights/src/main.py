@@ -1,7 +1,8 @@
 """Main entry point for insights generation.
 
 Generates per-content-type performance profiles by comparing feature
-distributions between all videos and top 10% performers (by viewsPerSubscriber).
+distributions between all videos and top 10% performers (by viewsPerSubscriber,
+compared with videos of the same age when publish dates are available).
 Output is raw statistical data — the recommender's LLM handles interpretation.
 
 Firestore output structure:
@@ -21,10 +22,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-# Add shared module to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import numpy as np
+
+from shared.allowed_values import TITLE_DESC_ALLOWED_VALUES, normalize_value
 
 from .config import config
 from .firebase_client import (
@@ -67,11 +69,20 @@ def get_engagement_rate(video_data: dict) -> float:
     return 0.0
 
 
+CONTENT_TYPES = TITLE_DESC_ALLOWED_VALUES["contentSignals.contentType"]
+
+
 def get_content_type(video_data: dict) -> str:
-    """Extract content type from title analysis."""
-    analysis = video_data.get("title_analysis", {})
-    content_signals = analysis.get("contentSignals", {})
-    return content_signals.get("contentType", "unknown")
+    """Extract the content type from title analysis as one listed value, "other", or "unknown" when missing.
+
+    The value names the insights/{contentType} document, so "Recipe" and "recipe" must not become two
+    groups that write to the same document.
+    """
+    analysis = video_data.get("title_analysis") or {}
+    content_type = (analysis.get("contentSignals") or {}).get("contentType")
+    if not isinstance(content_type, str) or not content_type.strip():
+        return "unknown"
+    return normalize_value(content_type, CONTENT_TYPES, map_unknown=True)
 
 
 def group_by_content_type(videos: list) -> dict:
@@ -102,17 +113,14 @@ def remove_outliers(
     """
     original_count = len(videos)
 
-    # Filter by minimum subscribers
     filtered = [v for v in videos if (v.get("channel", {}).get("subscriberCount") or 0) >= min_subscribers]
     removed_low_sub = original_count - len(filtered)
 
-    # Winsorize VPS at cap_percentile
     if filtered:
         vps_values = [get_vps_fn(v) for v in filtered]
         cap = float(np.percentile(vps_values, cap_percentile))
         winsorized_count = sum(1 for vps in vps_values if vps > cap)
 
-        # Cap VPS on copies to avoid mutating original video objects
         for i, (v, vps) in enumerate(zip(filtered, vps_values, strict=True)):
             calculated = v.get("video", {}).get("calculated", {})
             if vps > cap:
@@ -135,10 +143,50 @@ def remove_outliers(
     return filtered, stats
 
 
+MIN_VIDEOS_FOR_AGE_ADJUSTMENT = 10
+
+
+def _age_days(published_at, now: datetime) -> float | None:
+    """Days since publishing, or None when the date is missing or unreadable."""
+    if isinstance(published_at, str) and published_at:
+        try:
+            published_at = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(published_at, datetime):
+        return None
+    if published_at.tzinfo is None:
+        published_at = published_at.replace(tzinfo=UTC)
+    return max((now - published_at).total_seconds() / 86400.0, 1.0)
+
+
+def age_adjusted_scores(videos: list, metric_fn: Callable) -> list[float] | None:
+    """Score each video against videos of the same age instead of by its raw metric.
+
+    Views keep accumulating, so a raw views-per-subscriber split mostly picks old videos. This fits
+    log(1 + metric) against log(age in days) across the group and returns each video's residual: how far
+    above or below a typical video of its age it is. Returns None when ages are missing or the group is
+    too small to fit, so callers can fall back to the raw metric.
+    """
+    if len(videos) < MIN_VIDEOS_FOR_AGE_ADJUSTMENT:
+        return None
+    now = datetime.now(UTC)
+    ages = [_age_days(v.get("video", {}).get("publishedAt"), now) for v in videos]
+    if any(age is None for age in ages):
+        return None
+    log_age = np.log(np.array(ages, dtype=float))
+    if np.ptp(log_age) == 0:
+        return None
+    log_metric = np.log1p(np.array([max(metric_fn(v), 0.0) for v in videos], dtype=float))
+    slope, intercept = np.polyfit(log_age, log_metric, 1)
+    return list(log_metric - (intercept + slope * log_age))
+
+
 def split_top_performers(
     videos: list,
     percentile: int = 90,
     metric_fn: Callable | None = None,
+    adjust_for_age: bool = False,
 ) -> tuple:
     """Split videos into all and top performers by a metric.
 
@@ -146,9 +194,12 @@ def split_top_performers(
         videos: List of video data dicts.
         percentile: Percentile threshold for top performers.
         metric_fn: Function to extract metric value (defaults to get_views_per_subscriber).
+        adjust_for_age: Rank by the metric relative to videos of the same age (see age_adjusted_scores).
+            Falls back to the raw metric when publish dates are missing.
 
     Returns:
-        Tuple of (all_videos, top_videos, threshold_value)
+        Tuple of (all_videos, top_videos, threshold_value). The threshold is in the metric's own units:
+        with age adjustment it is the lowest metric value among the top videos.
     """
     if metric_fn is None:
         metric_fn = get_views_per_subscriber
@@ -158,10 +209,15 @@ def split_top_performers(
     if not metric_values:
         return videos, [], 0.0
 
-    threshold = float(np.percentile(metric_values, percentile))
-    top_videos = [v for v, val in zip(videos, metric_values, strict=True) if val >= threshold]
+    scores = age_adjusted_scores(videos, metric_fn) if adjust_for_age else None
+    if scores is None:
+        threshold = float(np.percentile(metric_values, percentile))
+        top_videos = [v for v, val in zip(videos, metric_values, strict=True) if val >= threshold]
+        return videos, top_videos, threshold
 
-    return videos, top_videos, threshold
+    score_threshold = float(np.percentile(scores, percentile))
+    top = [(v, val) for v, val, score in zip(videos, metric_values, scores, strict=True) if score >= score_threshold]
+    return videos, [v for v, _ in top], float(min(val for _, val in top))
 
 
 def _extract_description_analysis(title_analysis: dict) -> dict:
@@ -199,11 +255,10 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
     """
     timestamp = datetime.now(UTC).isoformat()
 
-    all_videos, top_videos, threshold = split_top_performers(videos)
+    all_videos, top_videos, threshold = split_top_performers(videos, adjust_for_age=True)
     vps_values = [get_views_per_subscriber(v) for v in all_videos]
     avg_vps = float(np.mean(vps_values)) if vps_values else 0
 
-    # Compute recency weights (top_videos is a subset — reuse weights by identity)
     all_weights = _compute_recency_weights(all_videos)
     weight_by_id = {id(v): w for v, w in zip(all_videos, all_weights, strict=True)}
     top_weights = [weight_by_id[id(v)] for v in top_videos]
@@ -215,11 +270,11 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
             "totalVideos": len(all_videos),
             "top10Count": len(top_videos),
             "top10Threshold": round(threshold, 2),
+            "top10Selection": "age-adjusted" if age_adjusted_scores(all_videos, get_views_per_subscriber) else "raw",
             "avgViewsPerSubscriber": round(avg_vps, 2),
         },
     }
 
-    # Thumbnail profile (only for videos that have thumbnail analysis)
     all_thumb = [v["thumbnail_analysis"] for v in all_videos if v.get("thumbnail_analysis")]
     top_thumb = [v["thumbnail_analysis"] for v in top_videos if v.get("thumbnail_analysis")]
     all_thumb_w = _align_weights(all_videos, all_weights, lambda v: v.get("thumbnail_analysis"))
@@ -231,7 +286,6 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
             "features": compute_feature_profile(all_thumb, top_thumb, all_thumb_w, top_thumb_w),
         }
 
-    # Title profile
     all_title = [v["title_analysis"] for v in all_videos if v.get("title_analysis")]
     top_title = [v["title_analysis"] for v in top_videos if v.get("title_analysis")]
     all_title_w = _align_weights(all_videos, all_weights, lambda v: v.get("title_analysis"))
@@ -243,7 +297,6 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
             "features": compute_feature_profile(all_title, top_title, all_title_w, top_title_w),
         }
 
-    # Description profile (extracted from title_description analysis)
     all_desc = [
         desc
         for v in all_videos
@@ -268,10 +321,8 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
             "features": compute_feature_profile(all_desc, top_desc, all_desc_w, top_desc_w),
         }
 
-    # Timing profile
     profile["timing"] = compute_timing_profile(all_videos, get_views_per_subscriber)
 
-    # Feature correlations (thumbnail boolean features)
     if all_thumb and len(all_thumb) >= 30:
         profile["featureCorrelations"] = {
             "thumbnail": compute_feature_correlations(all_thumb, top_thumb),
@@ -279,7 +330,6 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
         if all_title and len(all_title) >= 30:
             profile["featureCorrelations"]["title"] = compute_feature_correlations(all_title, top_title)
 
-    # Engagement profile (split by engagementRate instead of VPS)
     _, eng_top_videos, eng_threshold = split_top_performers(videos, metric_fn=get_engagement_rate)
 
     if eng_top_videos:
@@ -352,7 +402,6 @@ def main():
         print("  MODE: Dry run" + (f" (channel: {args.channel})" if args.channel else ""))
     print("=" * 60 + "\n")
 
-    # Initialize
     print("Initializing Firebase...")
     initialize_firebase()
     print("Connected\n")
@@ -366,7 +415,6 @@ def main():
         print(f"\nRecommender bridge rebuilt from {len(profiles)} saved profiles.")
         return
 
-    # Load data
     if args.channel:
         print(f"Loading videos for channel {args.channel}...")
     else:
@@ -378,7 +426,6 @@ def main():
         print("\nNo analyzed videos found. Run Phase 2 first.")
         sys.exit(1)
 
-    # Remove outliers
     print("\nRemoving outliers...")
     videos, outlier_stats = remove_outliers(videos, get_views_per_subscriber)
     print(
@@ -391,7 +438,6 @@ def main():
         print("No videos remain after filtering. Existing insights were preserved.")
         sys.exit(1)
 
-    # Group by content type
     groups = group_by_content_type(videos)
     print(f"\n  Found {len(groups)} content types:")
     for ct, vids in sorted(groups.items(), key=lambda x: -len(x[1])):
@@ -401,7 +447,6 @@ def main():
 
     generated_profiles = {}
 
-    # Generate per-content-type profiles
     if args.type in ["all", "profiles", "bridge"]:
         print("\nGenerating content type profiles...")
 
@@ -413,8 +458,7 @@ def main():
             print(f"\n  Profiling '{content_type}' ({len(type_videos)} videos)...")
             profile = generate_content_type_profile(content_type, type_videos)
 
-            # Save to file first (for debugging), then Firestore
-            doc_name = content_type.replace(" ", "_").replace("/", "_").replace(",", "_").lower()
+            doc_name = content_type
             if args.type != "bridge":
                 save_to_file(doc_name, profile)
                 if not dry_run:
@@ -423,7 +467,6 @@ def main():
 
             generated_profiles[doc_name] = profile
 
-    # Generate content gaps
     gap_report = None
     if args.type in ["all", "gaps", "bridge"]:
         print("\nGenerating content gap analysis...")
@@ -439,12 +482,10 @@ def main():
 
         save_to_file("contentGaps", gap_report)
 
-    # Generate recommender bridge documents
     if args.type in ["all", "bridge", "gaps"]:
         print("\nGenerating recommender bridge documents...")
         save_bridge_documents(generated_profiles, gap_report, dry_run)
 
-    # Generate summary
     summary = {
         "generatedAt": datetime.now(UTC).isoformat(),
         "totalVideos": len(videos),
@@ -463,7 +504,6 @@ def main():
         print("\n    Saved summary to Firestore: insights/summary")
     save_to_file("summary", summary)
 
-    # Print summary
     print("\n" + "=" * 60)
     print("  Insights Generation Complete!")
     print("=" * 60)

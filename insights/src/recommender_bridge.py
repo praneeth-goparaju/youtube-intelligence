@@ -12,9 +12,11 @@ This module converts per-content-type profiles into those 4 documents.
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from .profiler import _get_nested, is_significant
+from .profiler import _get_nested
 
-# Maps thumbnail analysis section prefixes to recommender categories
+MIN_BASE_RATE = 0.01
+LIFT_WHEN_BASE_RATE_IS_ZERO = 2.0
+
 THUMBNAIL_SECTION_MAP = {
     "humanPresence": "humanPresence",
     "food": "food",
@@ -72,8 +74,7 @@ def _build_thumbnail_insights(
         {generatedAt, basedOnVideos, topPerformingElements: {category: [{element, lift}]},
          worstPerformingElements: [{element, lift}]}
     """
-    # Collect all boolean thumbnail features across profiles
-    feature_lifts = defaultdict(list)  # feature_path -> [(lift, sample_size, all_rate, top_rate)]
+    feature_lifts: defaultdict[str, list[tuple[float, int, bool]]] = defaultdict(list)
 
     for profile in profiles.values():
         thumb = profile.get("thumbnail", {})
@@ -83,24 +84,19 @@ def _build_thumbnail_insights(
 
         _collect_bool_lifts(features, "", feature_lifts, all_count)
 
-    # Aggregate across content types (weighted average by sample size)
     aggregated = {}
     for path, entries in feature_lifts.items():
         total_sample = sum(e[1] for e in entries)
         if total_sample == 0:
             continue
-        # Filter low confidence
         if any(e[1] < 10 for e in entries):
-            # Only include if at least one content type has enough data
             valid = [e for e in entries if e[1] >= 10]
             if not valid:
                 continue
             entries = valid
             total_sample = sum(e[1] for e in entries)
 
-        # Check significance
-        significant_entries = [e for e in entries if is_significant(e[2], e[3])]
-        if not significant_entries:
+        if not any(e[2] for e in entries):
             continue
 
         weighted_lift = sum(e[0] * e[1] for e in entries) / total_sample
@@ -109,7 +105,6 @@ def _build_thumbnail_insights(
             "sampleSize": total_sample,
         }
 
-    # Group into categories
     categories = defaultdict(list)
     worst = []
 
@@ -126,7 +121,6 @@ def _build_thumbnail_insights(
         elif info["lift"] < 0.7:
             worst.append({**element, "avoid": True})
 
-    # Sort each category by lift, take top 10
     top_performing = {}
     for category, elements in categories.items():
         elements.sort(key=lambda x: x["lift"], reverse=True)
@@ -153,14 +147,12 @@ def _collect_bool_lifts(
         path = f"{prefix}.{key}" if prefix else key
 
         if isinstance(value, dict):
-            # Check if this is a bool stat dict (has 'all' and 'top10' as floats)
             if (
                 "all" in value
                 and "top10" in value
                 and isinstance(value.get("all"), (int, float))
                 and isinstance(value.get("top10"), (int, float))
             ):
-                # Check confidence
                 confidence = value.get("confidence", "medium")
                 if confidence == "low":
                     continue
@@ -168,16 +160,15 @@ def _collect_bool_lifts(
                 all_rate = value["all"]
                 top_rate = value["top10"]
 
-                if all_rate > 0.01:  # Avoid division by near-zero
+                if all_rate > MIN_BASE_RATE:
                     lift = top_rate / all_rate
                 elif top_rate > 0:
-                    lift = 2.0  # Cap lift when all_rate is near zero
+                    lift = LIFT_WHEN_BASE_RATE_IS_ZERO
                 else:
                     continue
 
-                result[path].append((lift, sample_size, all_rate, top_rate))
+                result[path].append((lift, sample_size, value.get("significant") is True))
             else:
-                # Nested dict — recurse
                 _collect_bool_lifts(value, path, result, sample_size)
 
 
@@ -214,7 +205,6 @@ def _build_title_insights(
         all_count = sample.get("all", 0)
         top_count = sample.get("top10", 0)
 
-        # Winning patterns from structure.pattern categorical stats
         pattern_stats = _get_nested(features, "structure.pattern")
         if pattern_stats and isinstance(pattern_stats.get("all"), dict):
             for pattern, rate in pattern_stats["all"].items():
@@ -223,7 +213,6 @@ def _build_title_insights(
                 all_patterns[pattern]["top10"] += top_rate * top_count
                 all_patterns[pattern]["count"] += all_count
 
-        # Character count
         char_stats = _get_nested(features, "structure.characterCount")
         if char_stats:
             if "all_avg" in char_stats:
@@ -231,7 +220,6 @@ def _build_title_insights(
             if "top10_avg" in char_stats:
                 all_char_counts["top10"].append((char_stats["top10_avg"], top_count))
 
-        # Word count
         word_stats = _get_nested(features, "structure.wordCount")
         if word_stats:
             if "all_avg" in word_stats:
@@ -239,7 +227,6 @@ def _build_title_insights(
             if "top10_avg" in word_stats:
                 all_word_counts["top10"].append((word_stats["top10_avg"], top_count))
 
-        # Telugu ratio
         telugu_stats = _get_nested(features, "language.teluguRatio")
         if telugu_stats:
             if "all_avg" in telugu_stats:
@@ -247,7 +234,6 @@ def _build_title_insights(
             if "top10_avg" in telugu_stats:
                 all_telugu_ratios["top10"].append((telugu_stats["top10_avg"], top_count))
 
-        # Power words from hooks.powerWords list stats
         pw_stats = _get_nested(features, "hooks.powerWords")
         if pw_stats and "topItems" in pw_stats:
             for word, rates in pw_stats["topItems"].items():
@@ -256,7 +242,6 @@ def _build_title_insights(
                 all_power_words[word]["all_total"] += all_count
                 all_power_words[word]["top10_total"] += top_count
 
-    # Build winning patterns
     winning_patterns = []
     top_total = sum(p.get("title", {}).get("sampleSize", {}).get("top10", 0) for p in profiles.values())
     for pattern, data in all_patterns.items():
@@ -264,13 +249,13 @@ def _build_title_insights(
             continue
         all_rate = data["all"] / data["count"]
         top_rate = data["top10"] / top_total if top_total > 0 else 0
-        lift = top_rate / all_rate if all_rate > 0.01 else 0
+        lift = top_rate / all_rate if all_rate > MIN_BASE_RATE else 0
 
         if lift > 0:
             winning_patterns.append(
                 {
                     "pattern": pattern,
-                    "avgViews": round(lift, 2),  # lift as avgViews (recommender field)
+                    "avgViews": round(lift, 2),
                     "sampleSize": int(data["all"]),
                     "examples": [],
                 }
@@ -278,12 +263,11 @@ def _build_title_insights(
 
     winning_patterns.sort(key=lambda x: x["avgViews"], reverse=True)
 
-    # Build power words
     power_words_list = []
     for word, data in all_power_words.items():
         all_rate = data["all"] / data["all_total"] if data["all_total"] > 0 else 0
         top_rate = data["top10"] / data["top10_total"] if data["top10_total"] > 0 else 0
-        multiplier = top_rate / all_rate if all_rate > 0.01 else 0
+        multiplier = top_rate / all_rate if all_rate > MIN_BASE_RATE else 0
 
         if multiplier > 1.0:
             power_words_list.append(
@@ -295,7 +279,6 @@ def _build_title_insights(
 
     power_words_list.sort(key=lambda x: x["multiplier"], reverse=True)
 
-    # Build optimal length
     optimal_length = None
     char_all = _weighted_avg(all_char_counts["all"])
     char_top = _weighted_avg(all_char_counts["top10"])
@@ -316,7 +299,6 @@ def _build_title_insights(
             },
         }
 
-    # Build optimal language mix
     optimal_language_mix = None
     telugu_all = _weighted_avg(all_telugu_ratios["all"])
     telugu_top = _weighted_avg(all_telugu_ratios["top10"])
@@ -339,7 +321,6 @@ def _build_title_insights(
         result["winningPatterns"] = winning_patterns[:15]
 
     if power_words_list:
-        # Split into high and medium impact
         high_impact = [pw for pw in power_words_list if pw["multiplier"] >= 1.5]
         medium_impact = [pw for pw in power_words_list if 1.0 < pw["multiplier"] < 1.5]
         result["powerWords"] = {}
@@ -370,7 +351,6 @@ def _build_timing_insights(
     Returns:
         {generatedAt, basedOnVideos, bestTimes: {byDayOfWeek, byHourIST, optimal}}
     """
-    # Aggregate day and hour stats across content types
     day_agg = defaultdict(lambda: {"total_vps": 0, "total_count": 0})
     hour_agg = defaultdict(lambda: {"total_vps": 0, "total_count": 0})
 
@@ -391,7 +371,6 @@ def _build_timing_insights(
             hour_agg[hour]["total_vps"] += avg * count
             hour_agg[hour]["total_count"] += count
 
-    # Compute weighted averages
     day_avgs = {}
     for day, data in day_agg.items():
         if data["total_count"] > 0:
@@ -402,14 +381,12 @@ def _build_timing_insights(
         if data["total_count"] > 0:
             hour_avgs[hour] = data["total_vps"] / data["total_count"]
 
-    # Compute overall averages for multiplier calculation
     all_day_vps = [avg for avg in day_avgs.values()]
     overall_day_avg = sum(all_day_vps) / len(all_day_vps) if all_day_vps else 1
 
     all_hour_vps = [avg for avg in hour_avgs.values()]
     overall_hour_avg = sum(all_hour_vps) / len(all_hour_vps) if all_hour_vps else 1
 
-    # Build byDayOfWeek
     by_day = []
     for day, avg in day_avgs.items():
         multiplier = avg / overall_day_avg if overall_day_avg > 0 else 1.0
@@ -422,7 +399,6 @@ def _build_timing_insights(
         )
     by_day.sort(key=lambda x: x["multiplier"], reverse=True)
 
-    # Build byHourIST
     by_hour = []
     for hour, avg in hour_avgs.items():
         multiplier = avg / overall_hour_avg if overall_hour_avg > 0 else 1.0
@@ -437,7 +413,6 @@ def _build_timing_insights(
         )
     by_hour.sort(key=lambda x: x["multiplier"], reverse=True)
 
-    # Optimal
     best_day = by_day[0] if by_day else None
     best_hour = by_hour[0] if by_hour else None
 
@@ -478,7 +453,6 @@ def _build_content_gap_insights(
     """
     gaps = content_gaps.get("contentGaps", content_gaps)
 
-    # Flatten high opportunity
     high_opp = []
     for opp in gaps.get("highOpportunity", []):
         high_opp.append(
@@ -491,7 +465,6 @@ def _build_content_gap_insights(
             }
         )
 
-    # Flatten saturated topics with competition classification
     saturated = []
     for topic in gaps.get("saturatedTopics", []):
         content_share = topic.get("contentShare", 0)

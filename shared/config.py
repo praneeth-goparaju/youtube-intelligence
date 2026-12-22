@@ -18,7 +18,6 @@ def load_env_file(module_path: str) -> Path:
     Returns:
         Path to the project root
     """
-    # Navigate up to project root (assuming module is at phase/src/config.py)
     project_root = Path(module_path).parent.parent.parent
     env_path = project_root / ".env"
     load_dotenv(env_path)

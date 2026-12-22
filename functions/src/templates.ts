@@ -1,13 +1,4 @@
-/**
- * Fallback templates for recommendation generation
- * Used when AI generation fails or insights are not available
- */
-
 import type { ContentType, ThumbnailRecommendation, TagRecommendations, ProductionToolkit } from './types';
-
-// ============================================
-// Title Templates
-// ============================================
 
 export const TITLE_TEMPLATES: Record<ContentType, string[]> = {
   recipe: [
@@ -41,20 +32,16 @@ export const TITLE_TEMPLATES: Record<ContentType, string[]> = {
   ],
 };
 
-// ============================================
-// Power Words
-// ============================================
-
 export const POWER_WORDS = {
   telugu: [
-    'రహస్యం',      // Secret
-    'పర్ఫెక్ట్',     // Perfect
-    'అసలైన',       // Authentic
-    'హోటల్ స్టైల్',  // Hotel Style
-    'సులభం',       // Easy
-    'త్వరగా',       // Quick
-    'ఆరోగ్యకరమైన',  // Healthy
-    'రుచికరమైన',   // Tasty
+    'రహస్యం',
+    'పర్ఫెక్ట్',
+    'అసలైన',
+    'హోటల్ స్టైల్',
+    'సులభం',
+    'త్వరగా',
+    'ఆరోగ్యకరమైన',
+    'రుచికరమైన',
   ],
   english: [
     'SECRET',
@@ -69,10 +56,6 @@ export const POWER_WORDS = {
     'Amazing',
   ],
 };
-
-// ============================================
-// Thumbnail Specifications
-// ============================================
 
 export const THUMBNAIL_SPECS: Record<ContentType, ThumbnailRecommendation> = {
   recipe: {
@@ -272,10 +255,6 @@ export const THUMBNAIL_SPECS: Record<ContentType, ThumbnailRecommendation> = {
   },
 };
 
-// ============================================
-// Default Tags by Content Type
-// ============================================
-
 export const DEFAULT_TAGS: Record<ContentType, Partial<TagRecommendations>> = {
   recipe: {
     primary: ['recipe', 'cooking', 'food'],
@@ -309,20 +288,12 @@ export const DEFAULT_TAGS: Record<ContentType, Partial<TagRecommendations>> = {
   },
 };
 
-// ============================================
-// Default Posting Times
-// ============================================
-
 export const DEFAULT_POSTING = {
   bestDay: 'Saturday',
   bestTime: '18:00 IST',
   alternativeTimes: ['Sunday 12:00 IST', 'Friday 19:00 IST'],
   reasoning: 'Weekend evenings typically have highest Telugu audience engagement',
 };
-
-// ============================================
-// Production Toolkit Templates by Type
-// ============================================
 
 export const PRODUCTION_TOOLKIT_TEMPLATES: Record<ContentType, ProductionToolkit> = {
   recipe: {

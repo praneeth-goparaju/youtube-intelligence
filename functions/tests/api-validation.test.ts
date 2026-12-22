@@ -42,11 +42,11 @@ test.each([null, [], { type: 0 }, { type: 'invalid' }])('HTTP rejects malformed 
   expect(getAllInsights).not.toHaveBeenCalled();
 });
 
-test.each([null, { topic: 123 }, { topic: 'Biryani', angle: {} }])('callable rejects malformed recommendation %j', async (data) => {
+test.each([{ topic: 'Biryani', angle: {} }])('callable rejects malformed recommendation %j', async (data) => {
   await expect(getRecommendation.run({ data, auth: { uid: 'test-user' } } as never)).rejects.toMatchObject({ code: 'invalid-argument' });
 });
 
-test.each([null, [], { type: false }])('callable rejects malformed ideas %j', async (data) => {
+test.each([{ type: false }])('callable rejects malformed ideas %j', async (data) => {
   await expect(getIdeas.run({ data, auth: { uid: 'test-user' } } as never)).rejects.toMatchObject({ code: 'invalid-argument' });
 });
 

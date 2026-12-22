@@ -3,8 +3,6 @@ import { ResolvedChannel } from '../types/index.js';
 import { logger } from '../utils/logger.js';
 import { parseChannelUrl } from './url-parser.js';
 
-export { parseChannelUrl } from './url-parser.js';
-
 // Type for YouTube API params with forHandle support (not in type definitions)
 interface ChannelListParams {
   part: string[];
@@ -20,9 +18,6 @@ interface SearchListParams {
   maxResults: number;
 }
 
-/**
- * Resolve a YouTube channel URL to a channel ID
- */
 export async function resolveChannelUrl(url: string): Promise<ResolvedChannel> {
   const parsed = parseChannelUrl(url);
 
@@ -33,7 +28,6 @@ export async function resolveChannelUrl(url: string): Promise<ResolvedChannel> {
   const youtube = getYoutubeClient();
   const { identifier, type } = parsed;
 
-  // Direct channel ID - no API call needed
   if (type === 'channelId') {
     return {
       channelId: identifier,
@@ -92,11 +86,9 @@ export async function resolveChannelUrl(url: string): Promise<ResolvedChannel> {
     }
   }
 
-  // Custom URL - try handle first, then search (expensive!)
   if (type === 'customUrl') {
     logger.warn(`Custom URL /c/${identifier} - trying as handle first...`);
 
-    // First try as a handle (most custom URLs work this way now)
     try {
       const params: ChannelListParams = {
         part: ['id'],
@@ -113,8 +105,8 @@ export async function resolveChannelUrl(url: string): Promise<ResolvedChannel> {
           quotaCost: 1,
         };
       }
-    } catch {
-      // Continue to search
+    } catch (error) {
+      logger.warn(`Handle lookup for /c/${identifier} failed: ${(error as Error).message}`);
     }
 
     // Fall back to search (100 quota units - avoid if possible!)

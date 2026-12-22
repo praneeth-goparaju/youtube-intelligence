@@ -1,9 +1,3 @@
-/**
- * AI thumbnail generation using Gemini image generation (Nano Banana Pro).
- *
- * Generates 2 mock thumbnail variations from the recommendation specs.
- */
-
 import { GoogleGenAI } from '@google/genai';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -11,7 +5,6 @@ import type { ThumbnailRecommendation } from './types';
 
 const IMAGE_MODELS = ['gemini-3.1-flash-image-preview', 'gemini-2.5-flash-image'];
 
-/** Convert hex color to a human-readable color name for image generation prompts. */
 function describeColor(hex: string): string {
   const colors: Record<string, string> = {
     '#FF0000': 'bright red', '#FF6B35': 'vibrant orange', '#FFFF00': 'bright yellow',
@@ -21,7 +14,6 @@ function describeColor(hex: string): string {
   return colors[hex.toUpperCase()] || hex;
 }
 
-/** Convert position shorthand to natural spatial language. */
 function describePosition(pos: string): string {
   const positions: Record<string, string> = {
     'right-third': 'on the right side', 'left-third': 'on the left side',
@@ -156,7 +148,6 @@ export async function generateThumbnails(thumb: ThumbnailRecommendation): Promis
   const client = new GoogleGenAI({ apiKey });
   const outputDir = ensureOutputDir();
 
-  // Generate both thumbnails in parallel
   const results = await Promise.all([
     generateSingleThumbnail(client, thumb, 1, outputDir),
     generateSingleThumbnail(client, thumb, 2, outputDir),
