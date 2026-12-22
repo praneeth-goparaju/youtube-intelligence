@@ -17,7 +17,7 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 Formatting, lint and types are enforced by Ruff and `tsc`, so there is no separate style guide. CI also checks a few project rules, and the error message says what to change:
 
 - Gemini response schemas must stay under the size limit Gemini accepts and use plain field types.
-- A new thumbnail or title field must be named, with its allowed values, in a prompt that is actually sent to Gemini.
+- Every text field in a Gemini schema must be listed in `shared/allowed_values.py`, with its allowed values or as free text. The lists are rendered into the prompts that are sent to Gemini.
 - Every Firestore collection the code uses needs a rule in `firestore.rules`.
 - Commands, scripts and links in the docs must exist.
 

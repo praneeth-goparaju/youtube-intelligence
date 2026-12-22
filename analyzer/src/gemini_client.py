@@ -170,23 +170,29 @@ def _execute_with_retry(generate_func, retries: int = 3) -> dict[str, Any]:
     raise last_error
 
 
-def analyze_text(prompt: str, text: str, retries: int = 3, analysis_type: str | None = None) -> dict[str, Any]:
+def _require_one_prompt_source(prompt: str | None, analysis_type: str | None) -> None:
+    """A structured analysis type brings its own prompts, so a caller passes a prompt or a type, never both."""
+    if (prompt is None) == (analysis_type is None):
+        raise ValueError("Pass either a custom prompt or an analysis_type (which uses its own prompts), not both")
+
+
+def analyze_text(prompt: str | None, text: str, retries: int = 3, analysis_type: str | None = None) -> dict[str, Any]:
     """
     Analyze text using Gemini.
 
     Args:
-        prompt: The analysis prompt with instructions
+        prompt: Custom instructions for an unstructured request; None when analysis_type is given
         text: The text to analyze
         retries: Number of retry attempts
-        analysis_type: Optional analysis type for schema-aware model
+        analysis_type: Analysis type whose system instruction, user prompt and response_schema are sent
 
     Returns:
         Parsed JSON response from Gemini
     """
+    _require_one_prompt_source(prompt, analysis_type)
     client = get_client()
     generation_config = _generation_config(analysis_type)
 
-    # When using response_schema, use the concise user prompt
     if analysis_type:
         from .prompts import TITLE_DESC_USER_PROMPT
 
@@ -203,20 +209,21 @@ def analyze_text(prompt: str, text: str, retries: int = 3, analysis_type: str | 
 
 
 def analyze_image(
-    prompt: str, image_data: bytes | Image.Image, retries: int = 3, analysis_type: str | None = None
+    prompt: str | None, image_data: bytes | Image.Image, retries: int = 3, analysis_type: str | None = None
 ) -> dict[str, Any]:
     """
     Analyze an image using Gemini Vision.
 
     Args:
-        prompt: The analysis prompt with instructions
+        prompt: Custom instructions for an unstructured request; None when analysis_type is given
         image_data: Image as bytes or PIL Image
         retries: Number of retry attempts
-        analysis_type: Optional analysis type for schema-aware model
+        analysis_type: Analysis type whose system instruction, user prompt and response_schema are sent
 
     Returns:
         Parsed JSON response from Gemini
     """
+    _require_one_prompt_source(prompt, analysis_type)
     client = get_client()
     generation_config = _generation_config(analysis_type)
     image = None
@@ -231,7 +238,6 @@ def analyze_image(
             image = image_data
             should_close = False  # Caller owns this image
 
-        # When using response_schema, use the concise user prompt
         if analysis_type:
             from .prompts import THUMBNAIL_USER_PROMPT
 

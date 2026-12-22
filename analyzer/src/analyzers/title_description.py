@@ -8,10 +8,10 @@ Merges title and description into a single API call for:
 
 from typing import Any
 
-from ..analysis_metadata import stamp_analysis_metadata
+from ..analysis_metadata import normalize_allowed_values, stamp_analysis_metadata
 from ..firebase_client import has_analysis, save_analysis
 from ..gemini_client import GeminiResponseError, analyze_text
-from ..prompts import TITLE_DESCRIPTION_ANALYSIS_PROMPT, build_title_description_input
+from ..prompts import build_title_description_input
 from .local_text_features import deep_merge, extract_local_features
 
 
@@ -49,7 +49,7 @@ class TitleDescriptionAnalyzer:
 
         # Analyze with Gemini (single API call, uses response_schema when available)
         gemini_result = analyze_text(
-            TITLE_DESCRIPTION_ANALYSIS_PROMPT,
+            None,
             input_text,
             analysis_type=self.ANALYSIS_TYPE,
         )
@@ -62,6 +62,7 @@ class TitleDescriptionAnalyzer:
         result = deep_merge(gemini_result, local_result)
 
         # Add provenance metadata (single-sourced version, no hardcoded string)
+        normalize_allowed_values(result, self.ANALYSIS_TYPE)
         stamp_analysis_metadata(result)
         result["rawTitle"] = title
         result["hasDescription"] = bool(description and description.strip())

@@ -4,10 +4,9 @@ from typing import Any
 
 import requests
 
-from ..analysis_metadata import stamp_analysis_metadata
+from ..analysis_metadata import normalize_allowed_values, stamp_analysis_metadata
 from ..firebase_client import download_thumbnail, has_analysis, save_analysis
 from ..gemini_client import GeminiResponseError, analyze_image
-from ..prompts import THUMBNAIL_ANALYSIS_PROMPT
 
 
 class ThumbnailAnalyzer:
@@ -43,7 +42,7 @@ class ThumbnailAnalyzer:
 
         # Analyze with Gemini Vision (uses response_schema when available)
         result = analyze_image(
-            THUMBNAIL_ANALYSIS_PROMPT,
+            None,
             image_data,
             analysis_type=self.ANALYSIS_TYPE,
         )
@@ -52,6 +51,7 @@ class ThumbnailAnalyzer:
             raise GeminiResponseError(f"Empty result from Gemini for thumbnail {video_id}")
 
         # Add provenance metadata
+        normalize_allowed_values(result, self.ANALYSIS_TYPE)
         stamp_analysis_metadata(result)
 
         # Save to Firestore
@@ -86,7 +86,7 @@ class ThumbnailAnalyzer:
 
         # Analyze with Gemini Vision (uses response_schema when available)
         result = analyze_image(
-            THUMBNAIL_ANALYSIS_PROMPT,
+            None,
             image_data,
             analysis_type=self.ANALYSIS_TYPE,
         )
@@ -95,6 +95,7 @@ class ThumbnailAnalyzer:
             raise GeminiResponseError(f"Empty result from Gemini for thumbnail URL {video_id}")
 
         # Add provenance metadata
+        normalize_allowed_values(result, self.ANALYSIS_TYPE)
         stamp_analysis_metadata(result)
 
         # Save to Firestore

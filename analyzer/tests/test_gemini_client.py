@@ -80,7 +80,7 @@ def test_text_schema_prompts_and_generation_settings_reach_the_sdk(transport):
     result = schema_example(TitleDescriptionAnalysisSchema)
     responses.append(httpx.Response(200, json=response_body(json.dumps(result))))
 
-    assert gemini_client.analyze_text("unused template", "TITLE:\nRecipe", analysis_type="title_description") == result
+    assert gemini_client.analyze_text(None, "TITLE:\nRecipe", analysis_type="title_description") == result
 
     request = json.loads(requests[0].content)
     assert requests[0].url.path.endswith(f"models/{gemini_client.config.GEMINI_MODEL}:generateContent")
@@ -107,7 +107,7 @@ def test_thumbnail_bytes_keep_schema_and_image_data(transport):
     with Image.new("RGB", (2, 3), "red") as original:
         original.save(encoded, format="PNG")
 
-    assert gemini_client.analyze_image("unused template", encoded.getvalue(), analysis_type="thumbnail") == result
+    assert gemini_client.analyze_image(None, encoded.getvalue(), analysis_type="thumbnail") == result
 
     request = json.loads(requests[0].content)
     assert request["systemInstruction"]["parts"][0]["text"] == THUMBNAIL_SYSTEM_INSTRUCTION
@@ -125,6 +125,14 @@ def test_caller_owned_pillow_image_stays_open(transport):
     with Image.new("RGB", (1, 1), "red") as image:
         assert gemini_client.analyze_image("Analyze this", image) == {"ok": True}
         assert image.getpixel((0, 0)) == (255, 0, 0)
+
+
+@pytest.mark.parametrize("prompt, analysis_type", [("Custom", "thumbnail"), (None, None)])
+def test_a_prompt_or_an_analysis_type_is_required(prompt, analysis_type):
+    with pytest.raises(ValueError, match="either a custom prompt or an analysis_type"):
+        gemini_client.analyze_text(prompt, "Input", analysis_type=analysis_type)
+    with pytest.raises(ValueError, match="either a custom prompt or an analysis_type"):
+        gemini_client.analyze_image(prompt, b"", analysis_type=analysis_type)
 
 
 def test_unstructured_text_keeps_custom_prompt_and_fenced_json_support(transport):

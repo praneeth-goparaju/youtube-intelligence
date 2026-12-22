@@ -1,13 +1,12 @@
 # Prompts for AI analysis
+from .. import config as _config  # noqa: F401  (puts the repository root, and so shared/, on sys.path)
 from .thumbnail_prompt import (
-    THUMBNAIL_ANALYSIS_PROMPT,
     THUMBNAIL_SYSTEM_INSTRUCTION,
     THUMBNAIL_USER_PROMPT,
 )
 from .title_description_prompt import (
     TITLE_DESC_SYSTEM_INSTRUCTION,
     TITLE_DESC_USER_PROMPT,
-    TITLE_DESCRIPTION_ANALYSIS_PROMPT,
 )
 
 # Max description length to avoid token limits (shared between sync and batch)
@@ -38,10 +37,8 @@ def build_title_description_input(title: str, description: str) -> str:
 
 
 __all__ = [
-    "THUMBNAIL_ANALYSIS_PROMPT",
     "THUMBNAIL_SYSTEM_INSTRUCTION",
     "THUMBNAIL_USER_PROMPT",
-    "TITLE_DESCRIPTION_ANALYSIS_PROMPT",
     "TITLE_DESC_SYSTEM_INSTRUCTION",
     "TITLE_DESC_USER_PROMPT",
     "MAX_DESCRIPTION_LENGTH",

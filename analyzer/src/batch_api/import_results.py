@@ -24,7 +24,7 @@ from ..firebase_client import (
 )
 
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
-from ..analysis_metadata import stamp_analysis_metadata
+from ..analysis_metadata import normalize_allowed_values, stamp_analysis_metadata
 from .client import (
     _state_str,
     download_result_file,
@@ -328,6 +328,7 @@ def _import_single_result(
             merged_local = True
 
     # Add provenance metadata (shared with the sync analyzers) plus batch marker
+    normalize_allowed_values(analysis_data, analysis_type)
     stamp_analysis_metadata(analysis_data)
     analysis_data["batchMode"] = True
 

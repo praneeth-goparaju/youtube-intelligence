@@ -4,9 +4,10 @@ import json
 
 from pydantic import BaseModel
 
+from analyzer.src import prompts
 from analyzer.src.batch_api.prepare import _build_thumbnail_request
 from analyzer.src.batch_api.schemas import ThumbnailAnalysisSchema
-from analyzer.src.prompts import THUMBNAIL_ANALYSIS_PROMPT, THUMBNAIL_SYSTEM_INSTRUCTION, THUMBNAIL_USER_PROMPT
+from analyzer.src.prompts import THUMBNAIL_SYSTEM_INSTRUCTION, THUMBNAIL_USER_PROMPT
 
 VALUES = ["none", "pressure_cooker", "kadai", "tawa", "pot", "pan", "other"]
 
@@ -36,7 +37,9 @@ def _lists_values(prompt):
 
 
 def test_prompt_lists_every_allowed_value():
-    assert _lists_values(THUMBNAIL_ANALYSIS_PROMPT + THUMBNAIL_SYSTEM_INSTRUCTION + THUMBNAIL_USER_PROMPT)
+    assert _lists_values(
+        getattr(prompts, "THUMBNAIL_ANALYSIS_PROMPT", "") + THUMBNAIL_SYSTEM_INSTRUCTION + THUMBNAIL_USER_PROMPT
+    )
 
 
 def test_allowed_values_reach_gemini():

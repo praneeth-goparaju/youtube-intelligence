@@ -6,6 +6,7 @@ from typing import Any
 import firebase_admin
 from firebase_admin import firestore
 
+from shared.allowed_values import normalize_analysis
 from shared.constants import ANALYSIS_TYPE_THUMBNAIL, ANALYSIS_TYPE_TITLE_DESCRIPTION
 from shared.firebase_utils import get_firebase_credentials
 
@@ -201,6 +202,12 @@ def get_all_videos_with_analyses(channel_id: str | None = None) -> list[dict[str
                 continue  # Skip videos without title analysis
 
             thumbnail_analysis = video_analyses.get(ANALYSIS_TYPE_THUMBNAIL)
+
+            # Older analyses were written before the allowed values reached Gemini: map unlisted answers
+            # to "other" so each field keeps a small, comparable set of categories.
+            normalize_analysis(title_analysis, ANALYSIS_TYPE_TITLE_DESCRIPTION, map_unknown=True)
+            if thumbnail_analysis:
+                normalize_analysis(thumbnail_analysis, ANALYSIS_TYPE_THUMBNAIL, map_unknown=True)
 
             all_videos.append(
                 {

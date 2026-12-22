@@ -7,7 +7,8 @@ for JSON template instructions in prompts (~1,000 input tokens saved per request
 The google-genai SDK accepts Pydantic models directly as response_schema.
 
 NOTE: No Optional fields or Field descriptions to stay within Gemini's constraint
-state limits. The prompts specify all valid enum values. For absent/N/A data,
+state limits. The allowed values for every str field live in shared/allowed_values.py and are
+rendered into the user prompts that are sent with this schema. For absent/N/A data,
 Gemini outputs "none", empty string, 0, or false as appropriate.
 
 NOTE: List[str] is extremely expensive for constraint states. Only used where

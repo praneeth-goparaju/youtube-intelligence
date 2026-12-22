@@ -42,8 +42,9 @@ INSIGHT_TYPE_SUMMARY = "summary"
 
 GEMINI_MODEL = "gemini-2.5-flash"
 
-# Batch API Analysis Version (tracks schema changes for batch mode)
-BATCH_ANALYSIS_VERSION = "2.0"
+# Analysis version stamped on every analysis document (tracks schema and prompt changes).
+# 2.1: allowed values for every string field are sent to Gemini (shared/allowed_values.py).
+BATCH_ANALYSIS_VERSION = "2.1"
 
 # =============================================================================
 # Timestamp Configuration
