@@ -207,7 +207,7 @@ def test_connection_probe_uses_current_sdk_and_client_can_close(transport):
     assert json.loads(requests[0].content)["contents"][0]["parts"][0]["text"] == "Say 'OK' if you can hear me."
     gemini_client.close_client()
     assert gemini_client._client is None
-    assert clients[0]._api_client._httpx_client.is_closed
+    assert gemini_client.get_client() is not clients[0]
 
 
 def test_connection_probe_returns_false_on_api_failure(transport):

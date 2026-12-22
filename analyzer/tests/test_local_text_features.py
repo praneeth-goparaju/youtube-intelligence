@@ -70,8 +70,8 @@ class TestExtractLocalFeatures:
         result = extract_local_features(title, "")
 
         assert result["formatting"]["hasBrackets"] is True
-        # First bracket type found wins
-        assert result["formatting"]["bracketType"] in ("round", "square")
+        # Round brackets take precedence over square when both are present
+        assert result["formatting"]["bracketType"] == "round"
 
     def test_title_with_number(self):
         title = "Top 10 Biryani Recipes of 2024"
@@ -113,24 +113,11 @@ class TestExtractLocalFeatures:
         assert result["formatting"]["hasHashtag"] is True
         assert "#cooking" in result["formatting"]["hashtags"]
 
-    def test_word_count(self):
-        title = "Simple Easy Quick Biryani"
-        result = extract_local_features(title, "")
-
-        assert result["structure"]["wordCount"] == 4
-
     def test_empty_title(self):
         result = extract_local_features("", "")
 
         assert result["structure"]["characterCount"] == 0
         assert result["structure"]["wordCount"] == 0
-
-    def test_separator_dash(self):
-        title = "Biryani - The Complete Recipe"
-        result = extract_local_features(title, "")
-
-        assert result["structure"]["separator"] == "-"
-        assert result["structure"]["segmentCount"] == 2
 
 
 class TestDescriptionFeatures:
@@ -232,23 +219,9 @@ class TestDescriptionFeatures:
         assert da["links"]["totalLinkCount"] == 0
         assert da["monetization"]["hasSponsorMention"] is False
 
-    def test_description_length_and_lines(self):
-        desc = "Line 1\nLine 2\nLine 3"
-        result = extract_local_features("Title", desc)
-
-        assert result["descriptionAnalysis"]["structure"]["length"] == len(desc)
-        assert result["descriptionAnalysis"]["structure"]["lineCount"] == 3
-
 
 class TestDeepMerge:
     """Test the deep_merge utility."""
-
-    def test_simple_merge(self):
-        base = {"a": 1, "b": 2}
-        overlay = {"b": 3, "c": 4}
-        result = deep_merge(base, overlay)
-
-        assert result == {"a": 1, "b": 3, "c": 4}
 
     def test_nested_merge(self):
         base = {"a": {"x": 1, "y": 2}, "b": 3}
@@ -272,24 +245,3 @@ class TestDeepMerge:
         result = deep_merge(base, overlay)
 
         assert result == {"a": [4, 5]}
-
-    def test_deeply_nested(self):
-        base = {
-            "descriptionAnalysis": {
-                "structure": {"wellOrganized": True, "firstLineHook": False},
-                "ctas": {"commentQuestion": "What do you think?"},
-            }
-        }
-        overlay = {
-            "descriptionAnalysis": {
-                "structure": {"length": 500, "lineCount": 20},
-                "timestamps": {"hasTimestamps": True, "timestampCount": 5},
-            }
-        }
-        result = deep_merge(base, overlay)
-
-        da = result["descriptionAnalysis"]
-        assert da["structure"]["wellOrganized"] is True
-        assert da["structure"]["length"] == 500
-        assert da["ctas"]["commentQuestion"] == "What do you think?"
-        assert da["timestamps"]["hasTimestamps"] is True

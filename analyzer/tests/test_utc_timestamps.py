@@ -10,6 +10,7 @@ import pytest
 from analyzer.src import analysis_metadata
 from analyzer.src.batch_api import import_results, prepare, submit
 from analyzer.src.processors import progress
+from shared.constants import BATCH_ANALYSIS_VERSION, GEMINI_MODEL
 
 NOW = datetime(2026, 10, 11, 6, 0, 0, 123456, tzinfo=UTC)
 STORED_NOW = "2026-10-11T06:00:00.123456"
@@ -34,6 +35,8 @@ def test_analysis_metadata_preserves_stored_utc_string_format():
     result = analysis_metadata.stamp_analysis_metadata({})
     assert result["analyzedAt"] == STORED_NOW
     assert datetime.fromisoformat(result["analyzedAt"]).tzinfo is None
+    assert result["modelUsed"] == GEMINI_MODEL
+    assert result["analysisVersion"] == BATCH_ANALYSIS_VERSION
 
 
 def test_progress_uses_aware_utc_internally_and_preserves_serialized_format(monkeypatch):
@@ -81,7 +84,6 @@ def test_batch_submission_and_completion_keep_utc_strings_sortable_with_legacy_r
 
     assert record["createdAt"] == STORED_NOW
     assert record["displayName"].startswith("batch_thumbnail_20261011_060000_")
-    assert "2026-10-11T05:59:59" < record["createdAt"] < "2026-10-11T06:00:01"
     assert saved.call_args.args[1]["createdAt"] == STORED_NOW
     assert result["completedAt"] == STORED_NOW
     assert updated.call_args.args[1]["completedAt"] == STORED_NOW
