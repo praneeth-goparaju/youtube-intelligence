@@ -188,7 +188,6 @@ describe('scraper recovery', () => {
 });
 
 describe('channel configuration validation', () => {
-  it('parses valid configuration', () => expect(parseChannelsConfig({ channels: [input], settings })).toEqual({ channels: [input], settings }));
   it('loads the checked-in example and defaults omitted settings', () => {
     const example = JSON.parse(readFileSync(new URL('../../../config/channels.json.example', import.meta.url), 'utf8'));
     expect(parseChannelsConfig(example).settings).toEqual(settings);

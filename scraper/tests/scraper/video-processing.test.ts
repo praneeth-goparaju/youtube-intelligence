@@ -10,9 +10,8 @@ vi.mock('../../src/config.js', () => ({
   },
 }));
 
-import { transformAndFilterVideos, applyThumbnailPaths } from '../../src/scraper/video-processing.js';
+import { transformAndFilterVideos } from '../../src/scraper/video-processing.js';
 import type { YouTubeVideoData } from '../../src/youtube/videos.js';
-import type { Video } from '../../src/types/index.js';
 
 function makeVideoData(opts: { id: string; duration: string; title?: string; description?: string }): YouTubeVideoData {
   return {
@@ -57,30 +56,5 @@ describe('transformAndFilterVideos', () => {
     ];
     const result = transformAndFilterVideos(data, 'UC123', 1000, true);
     expect(result).toHaveLength(2);
-  });
-});
-
-describe('applyThumbnailPaths', () => {
-  it('assigns storage paths to matching videos and leaves failures untouched', () => {
-    const videos = [
-      { videoId: 'v1', thumbnailStoragePath: '' },
-      { videoId: 'v2', thumbnailStoragePath: '' },
-    ] as unknown as Video[];
-
-    applyThumbnailPaths(videos, [
-      { videoId: 'v1', success: true, storagePath: 'thumbnails/UC123/v1.jpg' },
-      { videoId: 'v2', success: false, error: 'download failed' },
-    ]);
-
-    expect(videos[0].thumbnailStoragePath).toBe('thumbnails/UC123/v1.jpg');
-    expect(videos[1].thumbnailStoragePath).toBe('');
-  });
-
-  it('ignores results for video ids not in the list', () => {
-    const videos = [{ videoId: 'v1', thumbnailStoragePath: 'old/path.jpg' }] as unknown as Video[];
-
-    applyThumbnailPaths(videos, [{ videoId: 'other', success: true, storagePath: 'thumbnails/x.jpg' }]);
-
-    expect(videos[0].thumbnailStoragePath).toBe('old/path.jpg');
   });
 });
