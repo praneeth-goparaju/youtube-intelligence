@@ -60,26 +60,6 @@ def compute_confidence(sample_size: int) -> str:
     return "high"
 
 
-def is_significant(
-    all_rate: float,
-    top_rate: float,
-    all_count: int,
-    top_count: int,
-    alpha: float = 0.05,
-    min_difference: float = 0.05,
-) -> bool:
-    """Check whether the top group's rate really differs from the rest of the group.
-
-    The top 10% is part of the whole group, so it is compared with the remaining videos using Fisher's
-    exact test, which stays valid for the small top groups that most content types have. The rate gap
-    must also exceed ``min_difference`` so that tiny but certain differences in large groups are ignored.
-    """
-    top_hits = round(top_rate * top_count)
-    return _differs_from_rest(
-        round(all_rate * all_count) - top_hits, all_count, top_hits, top_count, alpha, min_difference
-    )
-
-
 def _differs_from_rest(
     rest_hits: int, all_count: int, top_hits: int, top_count: int, alpha: float = 0.05, min_difference: float = 0.05
 ) -> bool:

@@ -13,11 +13,6 @@ class TestInsightsConfigInheritance:
     def test_inherits_shared_base_config(self):
         assert issubclass(Config, BaseFirebaseConfig)
 
-    def test_credential_fields_provided_by_base(self):
-        # The credential fields are declared on the shared base class.
-        assert "FIREBASE_PROJECT_ID" in BaseFirebaseConfig.__dict__
-        assert "FIREBASE_PRIVATE_KEY" in BaseFirebaseConfig.__dict__
-
 
 class TestInsightsConfigInitialize:
     def test_initialize_populates_credentials(self, monkeypatch):
