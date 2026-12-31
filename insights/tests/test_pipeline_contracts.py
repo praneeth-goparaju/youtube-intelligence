@@ -42,11 +42,17 @@ def run_insights(monkeypatch, videos):
     def snapshots():
         return [SimpleNamespace(id=name, to_dict=lambda data=data: deepcopy(data)) for name, data in saved.items()]
 
+    def document(name):
+        def save(data, merge=False):
+            saved[name] = {**(saved.get(name, {}) if merge else {}), **deepcopy(data)}
+
+        return SimpleNamespace(set=save)
+
     db.collection.return_value.stream.side_effect = snapshots
+    db.collection.return_value.document.side_effect = document
     monkeypatch.setattr(firebase_client, "get_db", lambda: db)
     monkeypatch.setattr(main, "initialize_firebase", lambda: None)
     monkeypatch.setattr(main, "get_all_videos_with_analyses", lambda **kwargs: deepcopy(videos))
-    monkeypatch.setattr(main, "save_insights", lambda name, data: saved.update({name: deepcopy(data)}))
     monkeypatch.setattr(main, "save_to_file", lambda name, data: files.update({name: deepcopy(data)}))
 
     def run(*args):
@@ -69,6 +75,26 @@ def test_bridge_loads_saved_profiles_without_loading_videos(run_insights, monkey
     assert saved["titles"]["basedOnVideos"] == 100
     assert saved["timing"]["bestTimes"]["optimal"]["hourIST"] == 12
     assert "summary" not in saved
+
+
+def test_bridge_leaves_out_profiles_of_an_older_run(run_insights, videos):
+    """Older versions named the document by the raw answer, so "Recipe" may still be stored next to "recipe"."""
+    run, saved = run_insights
+    saved["Recipe"] = main.generate_content_type_profile("Recipe", videos)
+    run("--type", "profiles")
+    run("--type", "bridge")
+    assert saved["titles"]["basedOnVideos"] == 100
+    assert "Recipe" in saved
+
+
+def test_a_gaps_run_keeps_the_list_of_current_profiles(run_insights, videos):
+    run, saved = run_insights
+    saved["Recipe"] = main.generate_content_type_profile("Recipe", videos)
+    run("--type", "all")
+    run("--type", "gaps")
+    run("--type", "bridge")
+    assert saved["summary"]["profiles"] == ["recipe"]
+    assert saved["titles"]["basedOnVideos"] == 100
 
 
 def test_bridge_without_profiles_preserves_previous_documents(run_insights):
@@ -142,7 +168,7 @@ def test_power_word_profiles_keep_bounded_frequencies_with_many_distinct_words()
     analyses = [{"hooks": {"powerWords": f"word{i}, common"}} for i in range(60)]
     features = compute_feature_profile(analyses, analyses[-6:])
     items = features["hooks"]["powerWords"]["topItems"]
-    assert items["common"] == {"all": 1.0, "top10": 1.0}
+    assert items["common"] == {"all": 1.0, "top10": 1.0, "videoCount": 60, "significant": False}
     assert len(items) <= 15
 
 

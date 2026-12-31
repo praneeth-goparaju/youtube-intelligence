@@ -64,6 +64,8 @@ class TestFindContentGaps:
             videos.append(make_video(niche="cooking", sub_niche="biryani", vps=5.0))
         for _ in range(MIN_VIDEOS_FOR_TOPIC):
             videos.append(make_video(niche="cooking", sub_niche="curry", vps=3.0))
+        for _ in range(MIN_VIDEOS_FOR_TOPIC):
+            videos.append(make_video(niche="cooking", vps=0.5))
 
         analyzer = GapAnalyzer(videos, get_vps)
         result = analyzer.find_content_gaps()
@@ -77,15 +79,18 @@ class TestFindContentGaps:
         # High vps, low count = high opportunity
         for _ in range(MIN_VIDEOS_FOR_TOPIC):
             videos.append(make_video(niche="rare_topic", vps=50.0))
-        # Low vps, high count = low opportunity
+        # Also above average, but covered more often
+        for _ in range(6):
+            videos.append(make_video(niche="known_topic", vps=20.0))
+        # Low vps, high count = no opportunity
         for _ in range(20):
             videos.append(make_video(niche="common_topic", vps=1.0))
 
         analyzer = GapAnalyzer(videos, get_vps)
         result = analyzer.find_content_gaps()
 
-        assert len(result["highOpportunity"]) >= 2
-        assert result["highOpportunity"][0]["opportunityScore"] >= result["highOpportunity"][1]["opportunityScore"]
+        assert [topic["topic"] for topic in result["highOpportunity"]] == ["rare_topic", "known_topic"]
+        assert result["highOpportunity"][0]["opportunityScore"] > result["highOpportunity"][1]["opportunityScore"]
 
     def test_zero_vps_excluded(self):
         videos = [make_video(niche="cooking", vps=0) for _ in range(10)]

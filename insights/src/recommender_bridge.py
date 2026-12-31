@@ -16,6 +16,8 @@ from .profiler import _get_nested
 
 MIN_BASE_RATE = 0.01
 LIFT_WHEN_BASE_RATE_IS_ZERO = 2.0
+# There are 168 slots in a week, so a slot with few videos would often win by chance.
+MIN_VIDEOS_PER_SLOT = 20
 
 THUMBNAIL_SECTION_MAP = {
     "humanPresence": "humanPresence",
@@ -168,7 +170,7 @@ def _collect_bool_lifts(
                     continue
 
                 result[path].append((lift, sample_size, value.get("significant") is True))
-            else:
+            elif "topItems" not in value:  # Items of a list are values, not elements of a thumbnail.
                 _collect_bool_lifts(value, path, result, sample_size)
 
 
@@ -176,6 +178,36 @@ def _get_thumbnail_category(feature_path: str) -> str:
     """Map a dot-path feature to a recommender thumbnail category."""
     top_section = feature_path.split(".")[0]
     return THUMBNAIL_SECTION_MAP.get(top_section, "composition")
+
+
+class _Shares:
+    """How often values appear in all videos and in the top 10%, added up over the content types."""
+
+    def __init__(self):
+        self._data = defaultdict(
+            lambda: {"all": 0.0, "top10": 0.0, "all_total": 0, "top10_total": 0, "significant": False}
+        )
+
+    def add(self, value: str, all_rate: float, top_rate: float, significant: bool, all_count: int, top_count: int):
+        """Add one value of one content type."""
+        data = self._data[value]
+        data["all"] += all_rate * all_count
+        data["top10"] += top_rate * top_count
+        data["all_total"] += all_count
+        data["top10_total"] += top_count
+        data["significant"] = data["significant"] or significant
+
+    def more_common_in_top(self) -> list[tuple[str, float, int]]:
+        """(value, lift, number of videos) for values that top videos use more often, beyond chance."""
+        found = []
+        for value, data in self._data.items():
+            if not data["significant"] or not data["all_total"] or not data["top10_total"]:
+                continue
+            all_rate = data["all"] / data["all_total"]
+            lift = (data["top10"] / data["top10_total"]) / all_rate if all_rate > MIN_BASE_RATE else 0
+            if lift > 1.0:
+                found.append((value, round(lift, 2), round(data["all"])))
+        return sorted(found, key=lambda item: item[1], reverse=True)
 
 
 def _build_title_insights(
@@ -192,11 +224,12 @@ def _build_title_insights(
         {generatedAt, basedOnVideos, winningPatterns, powerWords,
          optimalLength, optimalLanguageMix}
     """
-    all_patterns = defaultdict(lambda: {"all": 0, "top10": 0, "count": 0})
+    pattern_profiles = []
+    all_patterns = _Shares()
     all_char_counts = {"all": [], "top10": []}
     all_word_counts = {"all": [], "top10": []}
     all_telugu_ratios = {"all": [], "top10": []}
-    all_power_words = defaultdict(lambda: {"all": 0, "top10": 0, "all_total": 0, "top10_total": 0})
+    all_power_words = _Shares()
 
     for profile in profiles.values():
         title = profile.get("title", {})
@@ -205,13 +238,10 @@ def _build_title_insights(
         all_count = sample.get("all", 0)
         top_count = sample.get("top10", 0)
 
-        pattern_stats = _get_nested(features, "structure.pattern")
-        if pattern_stats and isinstance(pattern_stats.get("all"), dict):
-            for pattern, rate in pattern_stats["all"].items():
-                top_rate = pattern_stats.get("top10", {}).get(pattern, 0)
-                all_patterns[pattern]["all"] += rate * all_count
-                all_patterns[pattern]["top10"] += top_rate * top_count
-                all_patterns[pattern]["count"] += all_count
+        # structure.pattern is free text. Only analyses from before patternType existed need it.
+        pattern_stats = _get_nested(features, "structure.patternType") or _get_nested(features, "structure.pattern")
+        if pattern_stats and isinstance(pattern_stats.get("all"), dict) and pattern_stats.get("confidence") != "low":
+            pattern_profiles.append((pattern_stats, all_count, top_count))
 
         char_stats = _get_nested(features, "structure.characterCount")
         if char_stats:
@@ -235,49 +265,39 @@ def _build_title_insights(
                 all_telugu_ratios["top10"].append((telugu_stats["top10_avg"], top_count))
 
         pw_stats = _get_nested(features, "hooks.powerWords")
-        if pw_stats and "topItems" in pw_stats:
+        if pw_stats and "topItems" in pw_stats and pw_stats.get("confidence") != "low":
+            # Only the 15 most common words of a type are stored, so a word that is missing in one type may
+            # still be used there. Each word is compared within the types that list it.
             for word, rates in pw_stats["topItems"].items():
-                all_power_words[word]["all"] += rates.get("all", 0) * all_count
-                all_power_words[word]["top10"] += rates.get("top10", 0) * top_count
-                all_power_words[word]["all_total"] += all_count
-                all_power_words[word]["top10_total"] += top_count
+                all_power_words.add(
+                    word,
+                    rates.get("all", 0),
+                    rates.get("top10", 0),
+                    rates.get("significant") is True,
+                    all_count,
+                    top_count,
+                )
 
-    winning_patterns = []
-    top_total = sum(p.get("title", {}).get("sampleSize", {}).get("top10", 0) for p in profiles.values())
-    for pattern, data in all_patterns.items():
-        if data["count"] == 0:
-            continue
-        all_rate = data["all"] / data["count"]
-        top_rate = data["top10"] / top_total if top_total > 0 else 0
-        lift = top_rate / all_rate if all_rate > MIN_BASE_RATE else 0
-
-        if lift > 0:
-            winning_patterns.append(
-                {
-                    "pattern": pattern,
-                    "avgViews": round(lift, 2),
-                    "sampleSize": int(data["all"]),
-                    "examples": [],
-                }
+    # A pattern that one type never uses counts there with a share of 0, so both rates cover the same videos.
+    for pattern in sorted({pattern for stats, _, _ in pattern_profiles for pattern in stats["all"]}):
+        for stats, all_count, top_count in pattern_profiles:
+            all_patterns.add(
+                pattern,
+                stats["all"].get(pattern, 0),
+                stats.get("top10", {}).get(pattern, 0),
+                pattern in stats.get("significantValues", []),
+                all_count,
+                top_count,
             )
 
-    winning_patterns.sort(key=lambda x: x["avgViews"], reverse=True)
-
-    power_words_list = []
-    for word, data in all_power_words.items():
-        all_rate = data["all"] / data["all_total"] if data["all_total"] > 0 else 0
-        top_rate = data["top10"] / data["top10_total"] if data["top10_total"] > 0 else 0
-        multiplier = top_rate / all_rate if all_rate > MIN_BASE_RATE else 0
-
-        if multiplier > 1.0:
-            power_words_list.append(
-                {
-                    "word": word,
-                    "multiplier": round(multiplier, 2),
-                }
-            )
-
-    power_words_list.sort(key=lambda x: x["multiplier"], reverse=True)
+    winning_patterns = [
+        {"pattern": pattern, "lift": lift, "sampleSize": video_count, "examples": []}
+        for pattern, lift, video_count in all_patterns.more_common_in_top()
+    ]
+    power_words_list = [
+        {"word": word, "multiplier": lift, "sampleSize": video_count}
+        for word, lift, video_count in all_power_words.more_common_in_top()
+    ]
 
     optimal_length = None
     char_all = _weighted_avg(all_char_counts["all"])
@@ -345,90 +365,27 @@ def _build_timing_insights(
 ) -> dict:
     """Build TimingInsights document.
 
-    Aggregates timing data across content types (weighted by video count)
-    and computes multipliers relative to overall average.
+    Adds up the posting times of all content types, weighted by video count. A multiplier compares with
+    the average of all measured videos.
 
     Returns:
         {generatedAt, basedOnVideos, bestTimes: {byDayOfWeek, byHourIST, optimal}}
+        optimal is the best day and hour together, or empty when no such slot has enough videos. The best
+        day and the best hour are separate findings, so their multipliers must not be combined.
     """
-    day_agg = defaultdict(lambda: {"total_vps": 0, "total_count": 0})
-    hour_agg = defaultdict(lambda: {"total_vps": 0, "total_count": 0})
+    by_day = _combine_timing(profiles, "bestDays")
+    by_hour = [{**entry, "label": _get_hour_label(entry["hour"])} for entry in _combine_timing(profiles, "bestHours")]
 
-    for profile in profiles.values():
-        timing = profile.get("timing", {})
-
-        for day_entry in timing.get("bestDays", []):
-            day = day_entry["day"]
-            avg = day_entry["avgViewsPerSubscriber"]
-            count = day_entry["videoCount"]
-            day_agg[day]["total_vps"] += avg * count
-            day_agg[day]["total_count"] += count
-
-        for hour_entry in timing.get("bestHours", []):
-            hour = hour_entry["hour"]
-            avg = hour_entry["avgViewsPerSubscriber"]
-            count = hour_entry["videoCount"]
-            hour_agg[hour]["total_vps"] += avg * count
-            hour_agg[hour]["total_count"] += count
-
-    day_avgs = {}
-    for day, data in day_agg.items():
-        if data["total_count"] > 0:
-            day_avgs[day] = data["total_vps"] / data["total_count"]
-
-    hour_avgs = {}
-    for hour, data in hour_agg.items():
-        if data["total_count"] > 0:
-            hour_avgs[hour] = data["total_vps"] / data["total_count"]
-
-    all_day_vps = [avg for avg in day_avgs.values()]
-    overall_day_avg = sum(all_day_vps) / len(all_day_vps) if all_day_vps else 1
-
-    all_hour_vps = [avg for avg in hour_avgs.values()]
-    overall_hour_avg = sum(all_hour_vps) / len(all_hour_vps) if all_hour_vps else 1
-
-    by_day = []
-    for day, avg in day_avgs.items():
-        multiplier = avg / overall_day_avg if overall_day_avg > 0 else 1.0
-        by_day.append(
-            {
-                "day": day,
-                "avgViews": round(avg, 2),
-                "multiplier": round(multiplier, 2),
-            }
-        )
-    by_day.sort(key=lambda x: x["multiplier"], reverse=True)
-
-    by_hour = []
-    for hour, avg in hour_avgs.items():
-        multiplier = avg / overall_hour_avg if overall_hour_avg > 0 else 1.0
-        label = _get_hour_label(hour)
-        by_hour.append(
-            {
-                "hour": hour,
-                "avgViews": round(avg, 2),
-                "multiplier": round(multiplier, 2),
-                "label": label,
-            }
-        )
-    by_hour.sort(key=lambda x: x["multiplier"], reverse=True)
-
-    best_day = by_day[0] if by_day else None
-    best_hour = by_hour[0] if by_hour else None
-
+    slots = [slot for slot in _combine_timing(profiles, "bestSlots") if slot["videoCount"] >= MIN_VIDEOS_PER_SLOT]
     optimal = {}
-    if best_day:
-        optimal["day"] = best_day["day"]
-    if best_hour:
-        optimal["hourIST"] = best_hour["hour"]
-        optimal["description"] = best_hour["label"]
-
-    if best_day and best_hour:
-        optimal["multiplier"] = round(best_day["multiplier"] * best_hour["multiplier"], 2)
-    elif best_day:
-        optimal["multiplier"] = best_day["multiplier"]
-    elif best_hour:
-        optimal["multiplier"] = best_hour["multiplier"]
+    if slots:
+        optimal = {
+            "day": slots[0]["day"],
+            "hourIST": slots[0]["hour"],
+            "multiplier": slots[0]["multiplier"],
+            "videoCount": slots[0]["videoCount"],
+            "description": _get_hour_label(slots[0]["hour"]),
+        }
 
     return {
         "generatedAt": timestamp,
@@ -441,6 +398,41 @@ def _build_timing_insights(
     }
 
 
+def _combine_timing(profiles: dict[str, dict], section: str) -> list[dict]:
+    """Add up one timing list over all content types and return it with multipliers, best first."""
+    combined = {}
+    for profile in profiles.values():
+        type_average = profile.get("summary", {}).get("avgViewsPerSubscriber") or 1.0
+        for entry in profile.get("timing", {}).get(section, []):
+            key = {name: entry[name] for name in ("day", "hour") if name in entry}
+            count = entry["videoCount"]
+            average = entry["avgViewsPerSubscriber"]
+            # Profiles saved before "performance" existed only have the average.
+            performance = entry.get("performance", average / type_average)
+            total = combined.setdefault(tuple(key.values()), {**key, "views": 0.0, "performance": 0.0, "count": 0})
+            total["views"] += average * count
+            total["performance"] += performance * count
+            total["count"] += count
+
+    all_videos = sum(total["count"] for total in combined.values())
+    overall = sum(total["performance"] for total in combined.values()) / all_videos if all_videos else 0
+
+    entries = []
+    for total in combined.values():
+        count = total.pop("count")
+        views = total.pop("views")
+        performance = total.pop("performance") / count
+        entries.append(
+            {
+                **total,
+                "avgViewsPerSubscriber": round(views / count, 2),
+                "multiplier": round(performance / overall, 2) if overall > 0 else 1.0,
+                "videoCount": count,
+            }
+        )
+    return sorted(entries, key=lambda entry: entry["multiplier"], reverse=True)
+
+
 def _build_content_gap_insights(
     content_gaps: dict,
     timestamp: str,
@@ -448,20 +440,23 @@ def _build_content_gap_insights(
     """Build ContentGapInsights document (flat format for recommender).
 
     Flattens: contentGaps.highOpportunity → root highOpportunity
-    Maps avgViewsPerSubscriber → avgViews.
+    Puts the opportunity scores on a scale from 1 to 100, where 100 is the best topic found.
     Ensures saturated topics have {topic, competition} structure.
     """
     gaps = content_gaps.get("contentGaps", content_gaps)
+    best_score = max((opp.get("opportunityScore", 0) for opp in gaps.get("highOpportunity", [])), default=0)
 
     high_opp = []
     for opp in gaps.get("highOpportunity", []):
         high_opp.append(
             {
-                **opp,
+                **{key: value for key, value in opp.items() if key != "avgViews"},
                 "topic": opp.get("topic", ""),
-                "avgViews": opp.get("avgViews", opp.get("avgViewsPerSubscriber", 0)),
+                "avgViewsPerSubscriber": opp.get("avgViewsPerSubscriber", opp.get("avgViews", 0)),
                 "videoCount": opp.get("videoCount", 0),
-                "opportunityScore": opp.get("opportunityScore", 0),
+                "opportunityScore": max(1, round(100 * opp.get("opportunityScore", 0) / best_score))
+                if best_score
+                else 1,
             }
         )
 
@@ -470,7 +465,7 @@ def _build_content_gap_insights(
         content_share = topic.get("contentShare", 0)
         saturated.append(
             {
-                **topic,
+                **{key: value for key, value in topic.items() if key != "opportunityScore"},
                 "topic": topic.get("topic", ""),
                 "competition": topic.get("competition", "high" if content_share > 20 else "medium"),
             }

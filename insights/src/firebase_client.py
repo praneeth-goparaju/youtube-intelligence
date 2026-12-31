@@ -223,24 +223,33 @@ def get_all_videos_with_analyses(channel_id: str | None = None) -> list[dict[str
     return all_videos
 
 
-def save_insights(insight_type: str, data: dict[str, Any]) -> None:
-    """Save insights to Firestore."""
+def save_insights(insight_type: str, data: dict[str, Any], merge: bool = False) -> None:
+    """Save insights to Firestore. With merge, stored fields that data does not contain are kept."""
     try:
         db = get_db()
-        db.collection("insights").document(insight_type).set(data)
+        db.collection("insights").document(insight_type).set(data, merge=merge)
     except Exception as e:
         logger.error(f"Error saving insights for {insight_type}: {e}")
         raise
 
 
 def get_saved_profiles_and_gaps() -> tuple[dict, dict | None]:
-    """Read previously generated profiles and gap data for a bridge-only run."""
+    """Read previously generated profiles and gap data for a bridge-only run.
+
+    insights/summary names the profiles of the last profiles run. Others are left over from older runs and
+    would count the same videos twice. A summary from before this list existed lets all of them through.
+    """
     profiles = {}
     gaps = None
+    current = None
     for snapshot in get_db().collection("insights").stream():
         data = snapshot.to_dict()
         if snapshot.id == "contentGaps":
             gaps = data
+        elif snapshot.id == "summary":
+            current = data.get("profiles")
         elif isinstance(data.get("contentType"), str) and data.get("summary", {}).get("totalVideos", 0) > 0:
             profiles[snapshot.id] = data
+    if current is not None:
+        profiles = {name: profile for name, profile in profiles.items() if name in current}
     return profiles, gaps
