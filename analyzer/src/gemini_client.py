@@ -27,6 +27,12 @@ class GeminiRateLimitError(GeminiAPIError):
     pass
 
 
+class GeminiAccessError(GeminiAPIError):
+    """Exception for a refused API key or a missing permission."""
+
+    pass
+
+
 class GeminiResponseError(GeminiAPIError):
     """Exception for invalid response errors."""
 
@@ -115,6 +121,7 @@ def _execute_with_retry(generate_func, retries: int = 3) -> dict[str, Any]:
     Raises:
         GeminiAPIError: For API-related errors
         GeminiRateLimitError: For rate limit errors
+        GeminiAccessError: For a refused API key
         GeminiResponseError: For invalid response errors
     """
     last_error: Exception = RuntimeError("All retry attempts failed without returning a result")
@@ -143,6 +150,8 @@ def _execute_with_retry(generate_func, retries: int = 3) -> dict[str, Any]:
         except errors.APIError as e:
             if e.code == 400:
                 raise GeminiAPIError(f"Invalid request: {e}") from e
+            if e.code in (401, 403):
+                raise GeminiAccessError(f"API key refused: {e}") from e
             if e.code == 429:
                 logger.warning(f"Rate limit hit (attempt {attempt + 1}/{retries}): {e}")
                 last_error = GeminiRateLimitError(str(e))

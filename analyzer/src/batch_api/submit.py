@@ -4,23 +4,32 @@ Handles uploading JSONL files, creating batch jobs, and recording
 job metadata in the batch_jobs Firestore collection.
 """
 
+import glob
+import json
 import os
 import random
 import re
+import time
 from datetime import UTC, datetime
 from typing import Any
 
+from google.genai import errors
+
 from shared.constants import BATCH_ANALYSIS_VERSION, GEMINI_MODEL
 
-from ..config import config
+from ..config import config, logger
 from ..firebase_client import get_latest_batch_job, save_batch_job, update_batch_job
 from .client import (
     COMPLETED_STATES,
     _state_str,
+    access_refused_reason,
     create_batch_job,
     poll_batch_job,
     upload_jsonl_file,
 )
+
+SAVE_ATTEMPTS = 3
+UNSAVED_JOB_SUFFIX = ".unsaved-job.json"
 
 
 def submit_batch(
@@ -72,8 +81,6 @@ def submit_batch(
         os.replace(jsonl_path, f"{jsonl_path}.submitted")
         jsonl_path = f"{jsonl_path}.submitted"
 
-    job_id = job.name.replace("/", "_") if "/" in job.name else job.name
-
     job_record = {
         "jobName": job.name,
         "displayName": display_name,
@@ -89,8 +96,7 @@ def submit_batch(
         "importedAt": None,
         "importStats": None,
     }
-    save_batch_job(job_id, job_record)
-    print(f"  Tracked in Firestore: batch_jobs/{job_id}")
+    _save_new_job(job_record)
 
     if analysis_type == "thumbnail":
         cost_per_req = 0.002
@@ -100,6 +106,36 @@ def submit_batch(
     print(f"  Estimated cost: ~${est_cost:.2f} ({request_count} requests x ~${cost_per_req}/req at batch pricing)")
 
     return job_record
+
+
+def _save_new_job(job_record: dict[str, Any]) -> None:
+    """Save the record of a paid job. Without it the next run would pay for the same videos again."""
+    job_name = job_record["jobName"]
+    job_id = job_name.replace("/", "_")
+    for attempt in range(1, SAVE_ATTEMPTS + 1):
+        try:
+            save_batch_job(job_id, job_record)
+            print(f"  Tracked in Firestore: batch_jobs/{job_id}")
+            return
+        except Exception as e:
+            logger.warning(f"Could not save batch job {job_name} (attempt {attempt}/{SAVE_ATTEMPTS}): {e}")
+            if attempt == SAVE_ATTEMPTS:
+                path = job_record["jsonlPath"] + UNSAVED_JOB_SUFFIX
+                print(f"  JOB {job_name} IS SUBMITTED, BUT FIRESTORE HAS NO RECORD OF IT.")
+                with open(path, "w") as f:
+                    json.dump(job_record, f)
+                print(f"  The next batch run saves the record from {path}")
+                raise
+            time.sleep(attempt * 2)
+
+
+def save_unsaved_jobs() -> None:
+    """Save the job records that an earlier run could only write to a file."""
+    for path in glob.glob(os.path.join(config.PROJECT_ROOT, "data", "batch", f"*{UNSAVED_JOB_SUFFIX}")):
+        with open(path) as f:
+            job_record = json.load(f)
+        _save_new_job(job_record)
+        os.remove(path)
 
 
 def poll_and_update(
@@ -137,10 +173,22 @@ def poll_and_update(
     print(f"  Analysis type: {analysis_type}")
     print(f"  Poll interval: {interval}s")
 
-    job = poll_batch_job(batch_job_name, poll_interval=interval)
+    try:
+        job = poll_batch_job(batch_job_name, poll_interval=interval)
+    except errors.ClientError as error:
+        refused = access_refused_reason(error)
+        if refused:
+            update_batch_job(job_id, {"error": refused})
+            raise RuntimeError(refused) from error
+        if error.code != 404:
+            raise
+        updates = {"state": "JOB_STATE_FAILED", "error": "Gemini no longer has the job (404)"}
+        update_batch_job(job_id, updates)
+        print(f"\nJob closed: {updates['error']}. The next run prepares its videos again.")
+        return {**updates, "jobName": batch_job_name, "jobId": job_id}
 
     state = _state_str(job.state)
-    updates = {"state": state}
+    updates = {"state": state, "error": str(job.error) if getattr(job, "error", None) else None}
     if state == "JOB_STATE_SUCCEEDED":
         updates["completedAt"] = datetime.now(UTC).replace(tzinfo=None).isoformat()
         if job.dest:
@@ -156,8 +204,6 @@ def poll_and_update(
             "successCount": getattr(stats, "success_count", 0),
             "failureCount": getattr(stats, "failure_count", 0),
         }
-    if hasattr(job, "error") and job.error:
-        updates["error"] = str(job.error)
 
     update_batch_job(job_id, updates)
 

@@ -41,9 +41,7 @@ export interface Channel {
   scrapedAt: Timestamp;
   lastUpdatedAt: Timestamp;
 
-  avgViewsPerVideo?: number;
   avgEngagementRate?: number;
-  uploadFrequency?: string;
 }
 
 export interface ResolvedChannel {

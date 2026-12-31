@@ -16,7 +16,6 @@ export interface CalculatedMetrics {
   commentRatio: number | null;
   viewsPerSubscriber: number;
   viewsPerDay: number;
-  performancePercentile?: number;
   publishDayOfWeek: string;
   publishHourIST: number;
   tagCount: number;

@@ -45,6 +45,11 @@ describe('isShortVideoDetailed', () => {
   it('does not classify a pre-expansion two-minute video as a Short', () => {
     expect(isShortVideoDetailed({ ...base, publishedAt: new Date('2024-01-01T00:00:00Z') }).isShort).toBe(false);
   });
+  it('trusts the Shorts playlist for a 61-second upload from before the expansion', () => {
+    const older = { ...base, title: 'Recipe', durationSeconds: 61, publishedAt: new Date('2024-01-01T00:00:00Z') };
+    expect(isShortVideoDetailed({ ...older, inShortsPlaylist: true }).isShort).toBe(true);
+    expect(isShortVideoDetailed(older).isShort).toBe(false);
+  });
   it('rejects a video longer than three minutes', () => {
     expect(isShortVideoDetailed({ ...base, durationSeconds: 181 }).isShort).toBe(false);
   });

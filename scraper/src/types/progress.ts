@@ -47,14 +47,3 @@ export interface UnresolvedChannel {
   firstSeenAt: Timestamp;
   lastAttemptAt: Timestamp;
 }
-
-export interface SessionStats {
-  startTime: Date;
-  channelsCompleted: number;
-  channelsTotal: number;
-  videosScraped: number;
-  thumbnailsDownloaded: number;
-  thumbnailsFailed: number;
-  quotaUsed: number;
-  quotaTotal: number;
-}

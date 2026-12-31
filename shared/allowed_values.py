@@ -390,11 +390,23 @@ ALLOWED_VALUES: dict[str, dict[str, tuple[str, ...]]] = {
 OTHER = "other"
 NONE = "none"
 _ABSENT = {"", "n/a", "na", "null", "nan", "not-applicable", "not-present", "absent"}
+_NO_WORD = (_ABSENT | {NONE}) - {"nan"}  # "nan" is also a bread
 
 
 def _canonical(value: str) -> str:
     """Lowercase and join words with hyphens, the format every allowed value uses."""
     return re.sub(r"-{2,}", "-", re.sub(r"[\s_]+", "-", value.strip().lower())).strip("-")
+
+
+def is_absent(value: Any) -> bool:
+    """Tell whether a free-text answer names nothing, such as "none", "N/A" or an empty text."""
+    return not isinstance(value, str) or _canonical(value) in _NO_WORD
+
+
+def split_words(value: Any) -> list[str]:
+    """Split a comma-separated answer into its words. Analyses from before February 2026 have a list instead."""
+    words = value.split(",") if isinstance(value, str) else value if isinstance(value, list) else []
+    return [word.strip() for word in words if not is_absent(word)]
 
 
 def normalize_value(value: Any, allowed: tuple[str, ...], *, map_unknown: bool) -> Any:

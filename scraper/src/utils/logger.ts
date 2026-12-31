@@ -1,4 +1,4 @@
-type LogLevel = 'info' | 'warn' | 'error' | 'success' | 'debug';
+type LogLevel = 'info' | 'warn' | 'error' | 'success';
 
 const COLORS = {
   reset: '\x1b[0m',
@@ -8,7 +8,6 @@ const COLORS = {
   green: '\x1b[32m',
   yellow: '\x1b[33m',
   blue: '\x1b[34m',
-  magenta: '\x1b[35m',
   cyan: '\x1b[36m',
   white: '\x1b[37m',
 };
@@ -34,7 +33,6 @@ function formatMessage(level: LogLevel, message: string, indent = 0): string {
     warn: '',
     error: '',
     success: '',
-    debug: '',
   };
 
   const colors: Record<LogLevel, string> = {
@@ -42,7 +40,6 @@ function formatMessage(level: LogLevel, message: string, indent = 0): string {
     warn: COLORS.yellow,
     error: COLORS.red,
     success: COLORS.green,
-    debug: COLORS.magenta,
   };
 
   return `${colors[level]}${timestamp}${COLORS.reset} ${prefix}${icons[level]} ${message}`;
@@ -65,12 +62,6 @@ export const logger = {
     console.log(formatMessage('success', message, indent));
   },
 
-  debug: (message: string, indent = 0) => {
-    if (process.env.DEBUG) {
-      console.log(formatMessage('debug', message, indent));
-    }
-  },
-
   divider: (char = '=', length = 80) => {
     console.log(char.repeat(length));
   },
@@ -87,13 +78,6 @@ export const logger = {
     logger.divider('-', 80);
     console.log(`${COLORS.bright}  ${title}${COLORS.reset}`);
     logger.divider('-', 80);
-  },
-
-  progress: (current: number, total: number, label: string) => {
-    const percent = ((current / total) * 100).toFixed(1);
-    const bar = '='.repeat(Math.floor((current / total) * 30));
-    const empty = ' '.repeat(30 - bar.length);
-    console.log(`\r${COLORS.cyan}[${bar}${empty}] ${percent}% ${label}${COLORS.reset}`);
   },
 
   stats: (stats: Record<string, string | number>) => {

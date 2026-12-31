@@ -75,20 +75,3 @@ export async function processChannelThumbnail(
     return null;
   }
 }
-
-export function getThumbnailStats(results: ThumbnailResult[]): {
-  total: number;
-  successful: number;
-  failed: number;
-  failedIds: string[];
-} {
-  const successful = results.filter((r) => r.success);
-  const failed = results.filter((r) => !r.success);
-
-  return {
-    total: results.length,
-    successful: successful.length,
-    failed: failed.length,
-    failedIds: failed.map((r) => r.videoId),
-  };
-}

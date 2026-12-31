@@ -68,9 +68,12 @@ test('valid AI output remains intact and renderable', async () => {
   expect(ideas.ideas).toEqual([validIdea]);
 });
 
+// YouTube puts quotation marks around a tag with a space and a comma between two tags.
+const lengthOnYouTube = (tags: string) => tags.split(', ').map((tag) => (tag.includes(' ') ? `"${tag}"` : tag)).join(',').length;
+
 test.each(['Restaurant Style Hyderabadi Chicken Biryani For Beginners', 'x'.repeat(200)])('fallback tags fit the limit for %s', (topic) => {
   const tags = generateTagsFromTemplates(topic, 'recipe');
-  expect(tags.characterCount).toBe(tags.fullTagString.length);
+  expect(tags.characterCount).toBe(lengthOnYouTube(tags.fullTagString));
   expect(tags.characterCount).toBeLessThanOrEqual(500);
   expect(tags.primary).toContain(topic.toLowerCase());
 });
@@ -80,6 +83,21 @@ test('AI tags are deduplicated and bounded as complete tags', () => {
   expect(tags.primary).toEqual(['Biryani']);
   expect(tags.secondary).toEqual(['short']);
   expect(tags.characterCount).toBeLessThanOrEqual(500);
+});
+
+test('tags with spaces stay within the limit that YouTube counts', () => {
+  const primary = Array.from({ length: 30 }, (_, index) => `chicken curry ${1000 + index}`);
+  const tags = validateTags({ primary, secondary: [], telugu: [], longtail: [] }, 'recipe');
+  expect(tags.characterCount).toBe(lengthOnYouTube(tags.fullTagString));
+  expect(tags.characterCount).toBeLessThanOrEqual(500);
+});
+
+test('the angle is kept when only the titles of the AI are unusable', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.mocked(generateWithGemini).mockResolvedValue(JSON.stringify({ ...valid, titles: {} }));
+  const response = await new RecommendationEngine().generateRecommendation({ topic: 'Biryani', angle: 'Pressure cooker' });
+  expect(response.metadata).toMatchObject({ fallbackUsed: false, templateSections: ['titles'] });
+  expect(response.titles.primary.combined).toContain('Pressure cooker');
 });
 
 test.each([{}, { day: 'Monday' }, { day: 'Monday', hourIST: 12, multiplier: 2 }, { day: 'Monday', hourIST: 25, multiplier: 2, videoCount: 30 }])('sparse timing uses defaults without disabling AI: %j', async (optimal) => {

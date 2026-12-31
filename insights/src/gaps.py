@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 
+from shared.allowed_values import is_absent, split_words
+
 MIN_VIDEOS_FOR_TOPIC = 3
 MIN_VIDEOS_FOR_KEYWORD = 2
 MIN_VIDEOS_FOR_FORMAT = 5
@@ -19,11 +21,8 @@ KEYWORD_OPPORTUNITY_THRESHOLD = 0.1
 
 def _video_keywords(keywords: dict[str, Any]) -> set[str]:
     """Every keyword of one video once, although the main keyword is often repeated in the secondary ones."""
-    secondary = keywords.get("secondaryKeywords") or []
-    if isinstance(secondary, str):
-        secondary = secondary.split(",")
-    found = [keywords.get("primaryKeyword"), *secondary]
-    return {keyword.strip().casefold() for keyword in found if isinstance(keyword, str) and keyword.strip()}
+    found = [keywords.get("primaryKeyword"), *split_words(keywords.get("secondaryKeywords"))]
+    return {keyword.strip().casefold() for keyword in found if not is_absent(keyword)}
 
 
 class GapAnalyzer:
@@ -53,8 +52,8 @@ class GapAnalyzer:
             keywords = analysis.get("keywords", {})
 
             niche = keywords.get("niche", "unknown")
-            sub_niche = keywords.get("subNiche", "")
-            topic = f"{niche}/{sub_niche}" if sub_niche else niche
+            sub_niche = keywords.get("subNiche")
+            topic = niche if is_absent(sub_niche) else f"{niche}/{sub_niche.strip().casefold()}"
 
             vps = self.get_vps(video)
             if vps > 0:

@@ -204,8 +204,8 @@ describe('validateTags', () => {
     const input = { primary: ['tag1', 'tag2'], secondary: [], telugu: [], longtail: [], brand: [] };
     const result = validateTags(input, 'recipe');
     expect(result.fullTagString).toBe('tag1, tag2');
-    expect(result.characterCount).toBe(10);
-    expect(result.utilizationPercent).toBeCloseTo((10 / 500) * 100, 1);
+    expect(result.characterCount).toBe(9);
+    expect(result.utilizationPercent).toBeCloseTo((9 / 500) * 100, 1);
   });
 });
 

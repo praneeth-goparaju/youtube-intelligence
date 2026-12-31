@@ -1,4 +1,4 @@
-from shared.allowed_values import normalize_analysis, normalize_value
+from shared.allowed_values import normalize_analysis, normalize_value, split_words
 
 LOCATIONS = ("kitchen", "street", "other")
 SHARPNESS = ("blurry", "acceptable", "sharp")
@@ -33,3 +33,9 @@ def test_analysis_documents_are_normalized_in_place():
 def test_missing_sections_and_unknown_types_are_skipped():
     assert normalize_analysis({"scene": None}, "thumbnail", map_unknown=True) == 0
     assert normalize_analysis({"x": "y"}, "legacy", map_unknown=True) == 0
+
+
+def test_answers_that_name_nothing_are_no_words():
+    assert split_words("Millet, none, N/A, , nan, దోస") == ["Millet", "nan", "దోస"]
+    assert split_words(["Millet", "None", None]) == ["Millet"]
+    assert split_words(None) == []

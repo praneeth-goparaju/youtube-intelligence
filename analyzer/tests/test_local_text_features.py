@@ -209,6 +209,18 @@ class TestDescriptionFeatures:
             is True
         )
 
+    @pytest.mark.parametrize("name", ["Pin", "PIN-", "IFSC", "HSN", "Source", "Dress"])
+    def test_codes_that_give_no_discount(self, name):
+        description = f"Hyderabad, {name} code: 500081"
+        for text, expected in ((description, False), (f"{description}\nUse my code: CHEF20", True)):
+            monetization = extract_local_features("Recipe", text)["descriptionAnalysis"]["monetization"]
+            assert monetization["hasDiscountCode"] is expected
+
+    @pytest.mark.parametrize(("description", "expected"), [("New pan #ad #kitchen", True), ("My #adventure", False)])
+    def test_the_ad_hashtag_is_a_sponsor_mention(self, description, expected):
+        monetization = extract_local_features("Recipe", description)["descriptionAnalysis"]["monetization"]
+        assert monetization["hasSponsorMention"] is expected
+
     def test_empty_description(self):
         result = extract_local_features("Title", "")
 

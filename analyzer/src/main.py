@@ -2,13 +2,16 @@
 
 import argparse
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from shared.constants import ANALYSIS_TYPES
 
 from .config import Config, config, validate_config
 from .firebase_client import MAX_ANALYSIS_ATTEMPTS, initialize_firebase
 from .gemini_client import test_connection
-from .processors.batch import BatchProcessor, run_all_analysis
+from .processors.batch import AnalysisStopped, BatchProcessor, run_all_analysis
 
 
 def run_batch_mode(args) -> bool:
@@ -26,6 +29,14 @@ def run_batch_mode(args) -> bool:
     if phase == "status":
         _show_batch_status()
         return True
+
+    from .batch_api.submit import save_unsaved_jobs
+
+    try:
+        save_unsaved_jobs()
+    except Exception as e:
+        print(f"  Could not save the record of a submitted batch job: {e}")
+        return False
 
     if analysis_type == "all":
         succeeded = True
@@ -89,6 +100,16 @@ def _import_succeeded(stats: dict) -> bool:
     )
 
 
+def _find_open_job(analysis_type: str) -> dict | None:
+    """Find a job that is not finished, or whose results are not imported yet."""
+    from .firebase_client import get_latest_batch_job, get_unimported_batch_job
+
+    job = get_unimported_batch_job(analysis_type)
+    for state in ("JOB_STATE_RUNNING", "JOB_STATE_PENDING", "JOB_STATE_QUEUED"):
+        job = job or get_latest_batch_job(analysis_type, state=state)
+    return job
+
+
 def _run_batch_phase_with_stats(analysis_type: str, args) -> dict | None:
     """Run all batch phases and return stats. Returns None if no work to do.
 
@@ -102,7 +123,7 @@ def _run_batch_phase_with_stats(analysis_type: str, args) -> dict | None:
         submit_batch,
     )
     from .batch_api.prepare import UnanalyzedVideos
-    from .firebase_client import get_batch_job, get_latest_batch_job, get_unimported_batch_job
+    from .firebase_client import get_batch_job
 
     try:
         if args.job_name:
@@ -112,12 +133,7 @@ def _run_batch_phase_with_stats(analysis_type: str, args) -> dict | None:
             if job_record["analysisType"] != analysis_type:
                 raise ValueError(f"Batch job {args.job_name} is for {job_record['analysisType']}, not {analysis_type}")
         else:
-            job_record = get_unimported_batch_job(analysis_type)
-            if not job_record:
-                for state in ("JOB_STATE_RUNNING", "JOB_STATE_PENDING", "JOB_STATE_QUEUED"):
-                    job_record = get_latest_batch_job(analysis_type, state=state)
-                    if job_record:
-                        break
+            job_record = _find_open_job(analysis_type)
 
         if job_record:
             print(f"\n  Resuming batch job: {job_record['jobName']}")
@@ -175,6 +191,14 @@ def _run_single_phase(phase: str, analysis_type: str, args) -> dict | None:
         prepare_batch_requests,
         submit_batch,
     )
+
+    if phase in ("prepare", "submit"):
+        open_job = _find_open_job(analysis_type)
+        if open_job:
+            raise RuntimeError(
+                f"{open_job['jobName']} ({open_job['state']}) is not finished or not imported yet, and its videos "
+                "would be paid for twice. Run --phase poll and --phase import first."
+            )
 
     if phase == "prepare":
         _path, count = prepare_batch_requests(
@@ -370,6 +394,11 @@ def main():
 
     args = parser.parse_args()
 
+    if args.limit is not None and args.mode == "batch":
+        parser.error("--limit works only in sync mode. Use --batch-size for the size of a batch job.")
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit must be at least 1")
+
     if args.channel:
         if not args.channel.startswith("UC") or len(args.channel) != 24:
             print(f"\nError: Invalid channel ID format: {args.channel}")
@@ -412,7 +441,11 @@ def main():
     if args.mode == "batch":
         succeeded = run_batch_mode(args)
     else:
-        succeeded = _run_sync_mode(args)
+        try:
+            succeeded = _run_sync_mode(args)
+        except AnalysisStopped as e:
+            print(f"\n{e}")
+            succeeded = False
 
     if not succeeded:
         print("\n" + "=" * 60)

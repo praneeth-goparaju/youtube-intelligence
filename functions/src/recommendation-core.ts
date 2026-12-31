@@ -342,7 +342,8 @@ function selectTags(groups: TagGroups): TagRecommendations {
     for (const value of groups[group]) {
       const tag = value.trim();
       const key = tag.toLocaleLowerCase();
-      const length = tag.length + (seen.size ? 2 : 0);
+      // YouTube counts the comma between two tags, and quotation marks around a tag with a space.
+      const length = tag.length + (/\s/.test(tag) ? 2 : 0) + (seen.size ? 1 : 0);
       if (!tag || seen.has(key) || length > remaining) continue;
       selected[group].push(tag);
       seen.add(key);
@@ -350,12 +351,12 @@ function selectTags(groups: TagGroups): TagRecommendations {
     }
   }
   const allTags = [...selected.primary, ...selected.secondary, ...selected.telugu, ...selected.longtail, ...selected.brand];
-  const fullTagString = allTags.join(', ');
+  const characterCount = 500 - remaining;
   return {
     ...selected,
-    fullTagString,
-    characterCount: fullTagString.length,
-    utilizationPercent: (fullTagString.length / 500) * 100,
+    fullTagString: allTags.join(', '),
+    characterCount,
+    utilizationPercent: (characterCount / 500) * 100,
   };
 }
 
@@ -669,7 +670,8 @@ export function validateAndFillResponse(
   type: ContentType,
   insights: Insights,
   insightsVersion: string | null,
-  modelUsed: string
+  modelUsed: string,
+  angle?: string
 ): RecommendationResponse {
   const parsed = withoutNulls(response);
   if (!isRecord(parsed)) throw new Error('AI response must be a JSON object');
@@ -679,7 +681,7 @@ export function validateAndFillResponse(
     (isRecord(parsedTags) && ['primary', 'secondary', 'telugu', 'longtail', 'brand'].some((field) =>
       isStringArray(parsedTags[field]) && parsedTags[field].length > 0));
   if (!hasContent) throw new Error('AI response contains no recommendation content');
-  const template = generateFromTemplates(topic, type, undefined, 'Telugu audience', insights, insightsVersion);
+  const template = generateFromTemplates(topic, type, angle, 'Telugu audience', insights, insightsVersion);
 
   const replaced: string[] = [];
 

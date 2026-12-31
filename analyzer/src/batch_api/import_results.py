@@ -30,6 +30,7 @@ _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 from ..analysis_metadata import normalize_allowed_values, stamp_analysis_metadata
 from .client import (
     _state_str,
+    access_refused_reason,
     download_result_file,
 )
 from .client import (
@@ -40,9 +41,10 @@ from .client import (
 class InvalidBatchResult(ValueError):
     """A result row cannot be imported, regardless of whether processing is retried."""
 
-    def __init__(self, message: str, *, invalid_key: bool = False):
+    def __init__(self, message: str, *, invalid_key: bool = False, api_error: bool = False):
         super().__init__(message)
         self.invalid_key = invalid_key
+        self.api_error = api_error
 
 
 def import_batch_results(
@@ -91,6 +93,10 @@ def import_batch_results(
     try:
         job = get_batch_job_status(batch_job_name)
     except errors.ClientError as error:
+        refused = access_refused_reason(error)
+        if refused:
+            update_batch_job(job_id, {"error": refused})
+            raise RuntimeError(refused) from error
         return _give_up_if_gone(job_id, error)
 
     if _state_str(job.state) != "JOB_STATE_SUCCEEDED":
@@ -133,6 +139,7 @@ def import_batch_results(
         {
             "importedAt": datetime.now(UTC).replace(tzinfo=None).isoformat() if complete else None,
             "importStats": stats,
+            "error": None,
             **({"importFailed": final_reason} if final_reason else {}),
         },
     )
@@ -286,7 +293,7 @@ def _process_result_file(
             stats["failed"] += 1
             if e.invalid_key:
                 stats["invalidKeys"] += 1
-            else:
+            elif not e.api_error:
                 stats["unusableVideos"].append(_parse_result_key(key, analysis_type))
         except Exception as e:
             logger.error(f"Import error on line {line_num}: {e}")
@@ -356,6 +363,11 @@ def _import_single_result(
     if channel_id not in valid_channel_ids:
         logger.warning(f"Unknown channel ID in batch result: {channel_id}")
         raise InvalidBatchResult("Unknown channel ID in batch result", invalid_key=True)
+
+    # A request that Gemini calls invalid (HTTP 400, or 3 as a gRPC code) stays invalid, so it counts as unusable.
+    error = result.get("error")
+    if error and not (isinstance(error, dict) and error.get("code") in (400, 3)):
+        raise InvalidBatchResult(f"Gemini could not process the request: {error}", api_error=True)
 
     analysis_data = _extract_analysis_data(response)
 

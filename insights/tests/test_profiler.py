@@ -262,6 +262,19 @@ class TestComputeFeatureProfile:
         # Weighted avg of [10, 20, 30] with [0.1, 0.1, 0.8] = 27.0
         assert profile["score"]["all_avg"] > 20.0
 
+    @pytest.mark.parametrize("older_first", [False, True])
+    def test_older_lists_and_newer_texts_are_counted_together(self, older_first):
+        older = [{"keywords": {"secondaryKeywords": ["millet", "dosa"]}}] * 5
+        newer = [{"keywords": {"secondaryKeywords": "millet, dosa"}}] * 30
+        profile = compute_feature_profile(older + newer if older_first else newer + older, newer[:3])
+
+        items = profile["keywords"]["secondaryKeywords"]["topItems"]
+        assert {word: item["videoCount"] for word, item in items.items()} == {"millet": 35, "dosa": 35}
+
+    def test_an_absent_answer_is_no_power_word(self):
+        analyses = [{"hooks": {"powerWords": "none"}}] * 5 + [{"hooks": {"powerWords": "Secret, none"}}] * 5
+        assert set(compute_feature_profile(analyses, analyses[:2])["hooks"]["powerWords"]["topItems"]) == {"secret"}
+
 
 class TestComputeTimingProfile:
     def test_basic_timing(self):

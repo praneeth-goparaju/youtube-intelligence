@@ -4,6 +4,7 @@ Collects unanalyzed videos from Firestore and builds JSONL files
 with the proper request format for thumbnail and title_description analysis.
 """
 
+import glob
 import json
 import os
 from collections.abc import Iterator
@@ -214,6 +215,10 @@ def prepare_batch_requests(
         print("  No requests to process — all videos already analyzed.")
         return "", 0
 
+    # An earlier file that was never submitted has the same videos, and submitting it later would pay for them again.
+    for old_path in glob.glob(os.path.join(output_dir, f"batch_{analysis_type}_*.jsonl")):
+        os.remove(old_path)
+        print(f"    Removed old file:  {old_path}")
     os.replace(unfinished_path, jsonl_path)
     print(f"    Output file:       {jsonl_path}")
     return jsonl_path, request_count

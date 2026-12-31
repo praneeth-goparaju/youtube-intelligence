@@ -115,6 +115,7 @@ async function generateSingleThumbnail(
   thumb: ThumbnailRecommendation,
   variation: number,
   outputDir: string,
+  runName: string,
 ): Promise<string | null> {
   const prompt = buildImagePrompt(thumb, variation);
   console.log(`  Generating thumbnail ${variation}/2...`);
@@ -124,7 +125,7 @@ async function generateSingleThumbnail(
       console.log(`    Trying ${model}...`);
       const base64 = await callImageModel(client, model, prompt);
       if (base64) {
-        const outputPath = path.join(outputDir, `thumbnail_${variation}.png`);
+        const outputPath = path.join(outputDir, `thumbnail_${runName}_${variation}.png`);
         fs.writeFileSync(outputPath, Buffer.from(base64, 'base64'));
         console.log(`    Success (${model})`);
         return outputPath;
@@ -147,10 +148,11 @@ export async function generateThumbnails(thumb: ThumbnailRecommendation): Promis
 
   const client = new GoogleGenAI({ apiKey });
   const outputDir = ensureOutputDir();
+  const runName = new Date().toISOString().replace(/[:.]/g, '-');
 
   const results = await Promise.all([
-    generateSingleThumbnail(client, thumb, 1, outputDir),
-    generateSingleThumbnail(client, thumb, 2, outputDir),
+    generateSingleThumbnail(client, thumb, 1, outputDir, runName),
+    generateSingleThumbnail(client, thumb, 2, outputDir, runName),
   ]);
 
   return results.filter((p): p is string => p !== null);

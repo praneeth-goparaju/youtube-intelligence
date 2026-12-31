@@ -13,6 +13,8 @@ from typing import Any
 import numpy as np
 from scipy.stats import fisher_exact
 
+from shared.allowed_values import split_words
+
 SKIP_FIELDS = {
     "analyzedAt",
     "modelUsed",
@@ -320,8 +322,7 @@ def _collect_weights(analyses: list[dict], weights: list[float]) -> dict[str, li
 def _traverse(obj: Any, prefix: str, collected: dict[str, list]):
     """Recursively traverse analysis dict and collect leaf values."""
     if prefix == "hooks.powerWords" and isinstance(obj, (str, list)):
-        words = obj.split(",") if isinstance(obj, str) else obj
-        obj = list(dict.fromkeys(word.strip().casefold() for word in words if isinstance(word, str) and word.strip()))
+        obj = list(dict.fromkeys(word.casefold() for word in split_words(obj)))
     if isinstance(obj, dict):
         for key, value in obj.items():
             if not key or key in SKIP_FIELDS:
@@ -355,6 +356,11 @@ def _compute_stats(
 
     if not all_clean:
         return None
+
+    if any(isinstance(v, list) for v in all_clean):
+        # Older analyses have a list where newer ones have a comma-separated text.
+        all_clean = [v if isinstance(v, list) else split_words(v) for v in all_clean]
+        top_clean = [v if isinstance(v, list) else split_words(v) for v in top_clean]
 
     sample = all_clean[0]
 

@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from ..config import config, logger
 
@@ -44,6 +44,16 @@ def get_client() -> genai.Client:
             api_key=config.GOOGLE_API_KEY, http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS)
         )
     return _client
+
+
+def access_refused_reason(error: errors.ClientError) -> str | None:
+    """Explain a 401 or 403 for a job. The job stays open, because with the right key it can still be imported."""
+    if error.code not in (401, 403):
+        return None
+    return (
+        f"Gemini refused access to the job ({error.code}). The API key or its permission is the likely cause. "
+        "Nothing was closed."
+    )
 
 
 def upload_jsonl_file(file_path: str, display_name: str) -> str:
