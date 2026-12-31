@@ -20,3 +20,16 @@ class TestAnalyzerConfigLoad:
         monkeypatch.setenv("FIREBASE_PRIVATE_KEY", "line1\\nline2")
         _fresh_load()
         assert Config.FIREBASE_PRIVATE_KEY == "line1\nline2"
+
+    def test_delays_come_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("REQUEST_DELAY", "6")
+        monkeypatch.setenv("RETRY_DELAY", "2.5")
+        _fresh_load()
+        assert Config.REQUEST_DELAY == 6.0
+        assert Config.RETRY_DELAY == 2.5
+
+    def test_delays_have_defaults(self, monkeypatch):
+        monkeypatch.delenv("REQUEST_DELAY", raising=False)
+        monkeypatch.delenv("RETRY_DELAY", raising=False)
+        _fresh_load()
+        assert (Config.REQUEST_DELAY, Config.RETRY_DELAY) == (0.5, 1.0)

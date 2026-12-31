@@ -11,13 +11,29 @@ complete title_description analysis document.
 import re
 import unicodedata
 from typing import Any
+from urllib.parse import urlsplit
 
-_TELUGU_RE = re.compile(r"[\u0C00-\u0C7F]")
-_DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 _LATIN_RE = re.compile(r"[a-zA-Z]")
 
-_EMOJI_RE = re.compile(
-    "["
+# (script, language it is counted as, characters)
+_SCRIPTS = [
+    ("latin", "english", _LATIN_RE),
+    ("telugu", "telugu", re.compile(r"[\u0C00-\u0C7F]")),
+    ("devanagari", "hindi", re.compile(r"[\u0900-\u097F]")),
+    ("tamil", "tamil", re.compile(r"[\u0B80-\u0BFF]")),
+    ("kannada", "kannada", re.compile(r"[\u0C80-\u0CFF]")),
+    ("malayalam", "malayalam", re.compile(r"[\u0D00-\u0D7F]")),
+    ("bengali", "bengali", re.compile(r"[\u0980-\u09FF]")),
+    ("gujarati", "gujarati", re.compile(r"[\u0A80-\u0AFF]")),
+    ("gurmukhi", "punjabi", re.compile(r"[\u0A00-\u0A7F]")),
+    ("odia", "odia", re.compile(r"[\u0B00-\u0B7F]")),
+]
+
+# Vowel signs and accents are separate characters that belong to the letter before them, and \w leaves them out.
+# The two joiners only change how letters are drawn.
+_MARKS = "".join(chr(c) for c in range(0x0300, 0x2000) if unicodedata.category(chr(c)) in ("Mn", "Mc")) + "\u200c\u200d"
+
+_EMOJI_CHARS = (
     "\U0001f600-\U0001f64f"
     "\U0001f300-\U0001f5ff"
     "\U0001f680-\U0001f6ff"
@@ -27,12 +43,10 @@ _EMOJI_RE = re.compile(
     "\U0001fa70-\U0001faff"
     "\U00002600-\U000026ff"
     "\U00002702-\U000027bf"
-    "\U0000200d"
-    "\U0000fe0f"
     "\U0001f200-\U0001f251"
-    "]+",
-    flags=re.UNICODE,
 )
+# The joiner and the variation selector are part of an emoji only after one. Several scripts use the joiner in words.
+_EMOJI_RE = re.compile(f"[{_EMOJI_CHARS}][{_EMOJI_CHARS}\u200d\ufe0f]*")
 
 
 _BRACKET_RE = re.compile(r"[\(\)\[\]\{\}]")
@@ -41,9 +55,9 @@ _SQUARE_BRACKET_RE = re.compile(r"\[([^\]]*)\]")
 _CURLY_BRACKET_RE = re.compile(r"\{([^}]*)\}")
 
 _YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
-_HASHTAG_RE = re.compile(r"#[\w\u0C00-\u0C7F]+", re.UNICODE)
+_HASHTAG_RE = re.compile(rf"#[\w{_MARKS}]+")
 _NUMBER_RE = re.compile(r"\d+")
-_SPECIAL_CHAR_RE = re.compile(r"[^\w\s\u0C00-\u0C7F\u0900-\u097F]", re.UNICODE)
+_SPECIAL_CHAR_RE = re.compile(rf"[^\w\s{_MARKS}\ufe0f]")
 _QUESTION_RE = re.compile(r"[?？]")
 
 
@@ -73,8 +87,21 @@ _AFFILIATE_DOMAINS = {
 }
 _AFFILIATE_PATTERNS = {"tag=", "ref=", "affiliate", "/dp/", "/gp/"}
 
-_SUBSCRIBE_RE = re.compile(r"\bsub(?:scribe|scribed)?\b", re.IGNORECASE)
-_LIKE_RE = re.compile(r"\b(?:like|liked|👍)\b", re.IGNORECASE)
+_SUBSCRIBE_RE = re.compile(r"\b(?:subscribed?|sub\s+to)\b", re.IGNORECASE)
+# "like" alone is an ordinary word ("dishes like biryani"), so only the forms of a request count.
+_AND = r"\s*(?:,|&|\+|\||/|\band\b)\s*"
+_ASK = r"(?:share|subscribe|comment|follow)"
+_LIKE_RE = re.compile(
+    r"👍|\b(?:"
+    r"liked?\s+(?:this|the|my|our)\s+(?:video|page)|"
+    rf"like{_AND}{_ASK}|{_ASK}{_AND}like|"
+    r"(?:please|forget\s+to|remember\s+to)\s+like|"
+    r"like\s+button|(?:a|your)\s+like(?!-)|"
+    # "like it", in Hindi, Telugu, Tamil, Kannada and Malayalam
+    r"like\s+(?:karo|karen?|karein|kariye|kijiye|chey+andi|chey+i|cheseyandi|pannunga|madi|chey+uka)"
+    r")\b",
+    re.IGNORECASE,
+)
 _COMMENT_RE = re.compile(r"\bcomment(?:s|ed)?\b", re.IGNORECASE)
 
 _SPONSOR_RE = re.compile(
@@ -91,7 +118,13 @@ _DISCOUNT_RE = re.compile(
     r"\b(?:(?:use|promo|discount|coupon)\s+code\b\s*[:=-]?|code\s*:)\s*[A-Za-z0-9][A-Za-z0-9_-]*",
     re.IGNORECASE,
 )
-_MERCH_RE = re.compile(r"\b(?:merch(?:andise)?|shop\.?\s|store\.?\s|teespring|spreadshop|bonfire)\b", re.IGNORECASE)
+# "store" and "shop" alone are ordinary words ("store in the fridge").
+_MERCH_RE = re.compile(
+    r"\b(?:merch(?:andise)?|(?:my|our)\s+(?:online\s+|official\s+)?(?:shop|store)|teespring|spreadshop)\b|"
+    r"\b(?:shop|store)\s*:\s*https?://|"
+    r"https?://(?:www\.)?(?:(?:shop|store)\.|[\w-]+\.myshopify\.com|bonfire\.com)",
+    re.IGNORECASE,
+)
 _DONATION_RE = re.compile(
     r"\b(?:patreon|ko-?fi|buymeacoffee|buy\s*me\s*a\s*coffee|"
     r"paypal\.me|venmo|cash\s*app|superchat|super\s*thanks|"
@@ -109,7 +142,9 @@ def _extract_emojis(text: str) -> list[str]:
     """Extract individual emoji characters from text."""
     emojis = []
     for char in text:
-        if unicodedata.category(char).startswith(("So", "Sk")) or _EMOJI_RE.match(char):
+        # Symbols below U+2000 are signs in a text, such as the degree sign.
+        is_symbol = ord(char) >= 0x2000 and unicodedata.category(char) in ("So", "Sk")
+        if is_symbol or _EMOJI_RE.match(char):
             emojis.append(char)
     for match in _EMOJI_RE.finditer(text):
         seq = match.group().replace("\ufe0f", "").replace("\u200d", "")
@@ -237,6 +272,8 @@ def _detect_special_chars(text: str) -> dict[str, Any]:
         "+",
         "=",
         "*",
+        "।",
+        "॥",
     }
     filtered = sorted(chars)
     return {
@@ -276,6 +313,11 @@ def _detect_punctuation(text: str) -> dict[str, Any]:
     }
 
 
+def _is_one_of(host: str, domains: set[str]) -> bool:
+    """Compare whole names: netflix.com ends with x.com, but it is not x.com."""
+    return any(host == domain or host.endswith(f".{domain}") for domain in domains)
+
+
 def _classify_url(url: str) -> dict[str, bool]:
     """Classify a URL into categories."""
     url_lower = url.lower()
@@ -286,16 +328,18 @@ def _classify_url(url: str) -> dict[str, bool]:
         "playlist": False,
         "website": False,
     }
-    domain_match = re.search(r"https?://(?:www\.)?([^/]+)", url_lower)
-    domain = domain_match.group(1) if domain_match else ""
+    try:
+        host = urlsplit(url_lower).hostname or ""
+    except ValueError:
+        host = ""
 
-    if any(sd in domain for sd in _SOCIAL_DOMAINS):
+    if _is_one_of(host, _SOCIAL_DOMAINS):
         result["social"] = True
-    elif any(ad in domain for ad in _AFFILIATE_DOMAINS):
+    elif _is_one_of(host, _AFFILIATE_DOMAINS):
         result["affiliate"] = True
     elif any(p in url_lower for p in _AFFILIATE_PATTERNS):
         result["affiliate"] = True
-    elif "youtube.com" in domain or "youtu.be" in domain:
+    elif _is_one_of(host, {"youtube.com", "youtu.be"}):
         if "playlist" in url_lower or "list=" in url_lower:
             result["playlist"] = True
         else:
@@ -337,28 +381,14 @@ def _detect_hashtag_position(description: str) -> str:
     return positions.pop()
 
 
-def _detect_scripts(text: str) -> list[str]:
-    """Detect which scripts are present in text."""
-    scripts = []
-    if _LATIN_RE.search(text):
-        scripts.append("latin")
-    if _TELUGU_RE.search(text):
-        scripts.append("telugu")
-    if _DEVANAGARI_RE.search(text):
-        scripts.append("devanagari")
-    return scripts
-
-
-def _detect_languages(text: str) -> list[str]:
-    """Detect which languages are likely present based on scripts."""
-    languages = []
-    if _LATIN_RE.search(text):
-        languages.append("english")
-    if _TELUGU_RE.search(text):
-        languages.append("telugu")
-    if _DEVANAGARI_RE.search(text):
-        languages.append("hindi")
-    return languages or ["english"]
+def _count_scripts(text: str) -> list[tuple[str, str, int]]:
+    """Return (script, language, number of characters) for every script in the text."""
+    counts = [(script, language, _count_chars(text, pattern)) for script, language, pattern in _SCRIPTS]
+    known = sum(count for _script, _language, count in counts)
+    letters = sum(1 for char in text if char.isalpha())
+    if letters and not known:
+        counts.append(("other", "other", letters))
+    return [entry for entry in counts if entry[2]]
 
 
 def extract_local_features(title: str, description: str) -> dict[str, Any]:
@@ -399,8 +429,7 @@ def _extract_title_structure(title: str) -> dict[str, Any]:
                 segments = parts
                 break
 
-    telugu_count = _count_chars(title, _TELUGU_RE)
-    english_count = _count_chars(title, _LATIN_RE)
+    letters = {script: count for script, _language, count in _count_scripts(title)}
 
     return {
         "segmentCount": len(segments),
@@ -409,41 +438,28 @@ def _extract_title_structure(title: str) -> dict[str, Any]:
         "characterCount": len(title),
         "characterCountNoSpaces": len(title.replace(" ", "")),
         "wordCount": len(title.split()),
-        "teluguCharacterCount": telugu_count,
-        "englishCharacterCount": english_count,
+        "teluguCharacterCount": letters.get("telugu", 0),
+        "englishCharacterCount": letters.get("latin", 0),
     }
 
 
 def _extract_title_language(title: str) -> dict[str, Any]:
     """Extract deterministic language fields from title."""
-    telugu_count = _count_chars(title, _TELUGU_RE)
-    english_count = _count_chars(title, _LATIN_RE)
-    hindi_count = _count_chars(title, _DEVANAGARI_RE)
-    language_counts = {"english": english_count, "telugu": telugu_count, "hindi": hindi_count}
-    total_script = sum(language_counts.values())
-    telugu_ratio = telugu_count / total_script if total_script > 0 else 0.0
-    english_ratio = english_count / total_script if total_script > 0 else 0.0
-
-    scripts = _detect_scripts(title)
-    languages = _detect_languages(title)
-
-    has_telugu = "telugu" in scripts
-    has_latin = "latin" in scripts
-
-    primary = max(language_counts, key=language_counts.get)
-    secondary = "none"
-    if len(languages) > 1:
-        secondary = max((lang for lang in languages if lang != primary), key=language_counts.get)
+    counts = _count_scripts(title)
+    total = sum(count for _script, _language, count in counts)
+    scripts = [script for script, _language, _count in counts]
+    shares = {language: count / total for _script, language, count in counts}
+    by_share = sorted(shares, key=shares.get, reverse=True)
 
     return {
-        "languages": languages,
-        "primaryLanguage": primary,
-        "secondaryLanguage": secondary,
+        "languages": list(shares) or ["none"],
+        "primaryLanguage": by_share[0] if by_share else "none",
+        "secondaryLanguage": by_share[1] if len(by_share) > 1 else "none",
         "scripts": scripts,
-        "hasTeluguScript": has_telugu,
-        "hasLatinScript": has_latin,
-        "teluguRatio": round(telugu_ratio, 2),
-        "englishRatio": round(english_ratio, 2),
+        "hasTeluguScript": "telugu" in scripts,
+        "hasLatinScript": "latin" in scripts,
+        "teluguRatio": round(shares.get("telugu", 0.0), 2),
+        "englishRatio": round(shares.get("english", 0.0), 2),
     }
 
 

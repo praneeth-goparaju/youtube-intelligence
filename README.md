@@ -45,6 +45,8 @@ cd ../insights && python -m src.main     # Phase 3; --dry-run skips Firestore wr
 cd ../functions && npm run recommend -- --topic "Hyderabadi Biryani" --type recipe   # Phase 4
 ```
 
+The analyzer leaves a video out after Gemini gave no usable answer for it three times; `--retry-failed` includes it again. It ends with exit code 1 when a batch failed or no video could be analyzed.
+
 The analyzer, insights and recommender list their options with `--help` (`npm run recommend -- --help` for the recommender). The scraper takes `--update`, `--refresh` and `--ignore-quota`.
 
 ## Deploying the API

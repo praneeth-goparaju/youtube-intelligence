@@ -94,10 +94,9 @@ def test_batch_preparation_retains_utc_filename_format(monkeypatch, tmp_path):
     monkeypatch.setattr(prepare, "get_all_channels", lambda: [{"id": CHANNEL_ID}])
     monkeypatch.setattr(
         prepare,
-        "get_all_channel_videos_for_batch",
-        lambda _id: [{"id": VIDEO_ID, "title": "Recipe", "description": "Steps"}],
+        "iter_unanalyzed_videos",
+        lambda *_args, **_options: iter([{"id": VIDEO_ID, "title": "Recipe", "description": "Steps"}]),
     )
-    monkeypatch.setattr(prepare, "get_analyzed_video_ids", lambda *_args: set())
 
     output_path, request_count = prepare.prepare_batch_requests("title_description")
 

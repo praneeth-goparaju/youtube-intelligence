@@ -33,6 +33,9 @@ class GeminiResponseError(GeminiAPIError):
     pass
 
 
+# Without a limit, a connection that goes silent (after a network change, for example) blocks the run forever.
+REQUEST_TIMEOUT_MS = 120_000
+
 _client: genai.Client | None = None
 
 
@@ -42,7 +45,9 @@ def get_client() -> genai.Client:
     if _client is None:
         _client = genai.Client(
             api_key=config.GOOGLE_API_KEY,
-            http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
+            http_options=types.HttpOptions(
+                timeout=REQUEST_TIMEOUT_MS, retry_options=types.HttpRetryOptions(attempts=1)
+            ),
         )
     return _client
 

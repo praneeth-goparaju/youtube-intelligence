@@ -58,6 +58,7 @@ def batch_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(import_results, "get_all_channels_unfiltered", lambda: [{"id": CHANNEL_ID}])
     monkeypatch.setattr(import_results, "update_batch_job", lambda key, values: records[key].update(values))
     monkeypatch.setattr(import_results, "save_analysis", lambda *args: saved.append(args))
+    monkeypatch.setattr(import_results, "record_analysis_failure", lambda *args: None)
     monkeypatch.setattr(
         import_results,
         "get_batch_job_status",
@@ -162,10 +163,9 @@ def test_recovery_network_error_cannot_submit_duplicate_work(monkeypatch, batch_
     monkeypatch.setattr(prepare, "get_all_channels", lambda: [{"id": CHANNEL_ID}])
     monkeypatch.setattr(
         prepare,
-        "get_all_channel_videos_for_batch",
-        lambda _channel: [{"id": "a" * 11, "thumbnailStoragePath": "thumbnail.jpg"}],
+        "iter_unanalyzed_videos",
+        lambda *_args, **_options: iter([{"id": "a" * 11, "thumbnailStoragePath": "thumbnail.jpg"}]),
     )
-    monkeypatch.setattr(prepare, "get_analyzed_video_ids", lambda *args: set())
     monkeypatch.setattr(prepare, "download_thumbnail", lambda _path: b"image")
     monkeypatch.setattr(submit, "upload_jsonl_file", lambda *args: "files/request")
     created = Mock(return_value=SimpleNamespace(name="batches/duplicate", state="JOB_STATE_PENDING"))
@@ -179,7 +179,7 @@ def test_recovery_network_error_cannot_submit_duplicate_work(monkeypatch, batch_
         return SimpleNamespace(state="JOB_STATE_SUCCEEDED", dest=None)
 
     monkeypatch.setattr(client, "get_client", lambda: SimpleNamespace(batches=SimpleNamespace(get=get_job)))
-    args = SimpleNamespace(channel=None, batch_size=25, poll_interval=1, job_name=None)
+    args = SimpleNamespace(channel=None, retry_failed=False, batch_size=25, poll_interval=1, job_name=None)
 
     if entry_point == "default_phase":
         outcome = main._run_batch_phase("all", "thumbnail", args)
@@ -209,7 +209,7 @@ def test_loop_stops_after_import_cannot_progress(monkeypatch, batch_environment,
         )
 
     monkeypatch.setattr(import_results, "get_batch_job_status", get_job)
-    args = SimpleNamespace(loop=True, channel=None, batch_size=25, poll_interval=1, job_name=None)
+    args = SimpleNamespace(loop=True, channel=None, retry_failed=False, batch_size=25, poll_interval=1, job_name=None)
     main._run_batch_loop("all", "thumbnail", args)
     assert calls == 1
     if failure == "download":
@@ -221,7 +221,9 @@ def test_default_phase_resumes_the_requested_job(batch_environment):
     environment.rows.append(result_row(0))
     older = add_job(environment, "batches_older")
     requested = add_job(environment, "batches_requested", createdAt="2026-10-02")
-    args = SimpleNamespace(channel=None, batch_size=25, poll_interval=1, job_name=requested["jobName"])
+    args = SimpleNamespace(
+        channel=None, retry_failed=False, batch_size=25, poll_interval=1, job_name=requested["jobName"]
+    )
 
     outcome = main._run_batch_phase("all", "thumbnail", args)
 
@@ -246,7 +248,9 @@ def test_loop_moves_past_an_explicit_completed_job(monkeypatch, batch_environmen
         return original_get(name)
 
     monkeypatch.setattr(import_results, "get_batch_job_status", get_once)
-    args = SimpleNamespace(loop=True, channel=None, batch_size=25, poll_interval=1, job_name=record["jobName"])
+    args = SimpleNamespace(
+        loop=True, channel=None, retry_failed=False, batch_size=25, poll_interval=1, job_name=record["jobName"]
+    )
 
     main._run_batch_loop("all", "thumbnail", args)
 

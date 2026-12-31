@@ -14,7 +14,7 @@ def test_rate_limit_is_recorded_as_failure_with_backoff(monkeypatch, analysis_ty
     video = {"id": "a" * 11, "title": "Recipe", "description": "", "thumbnailStoragePath": "thumbnail.jpg"}
     analyzer_module = thumbnail if analysis_type == "thumbnail" else title_description
     generation_function = "analyze_image" if analysis_type == "thumbnail" else "analyze_text"
-    monkeypatch.setattr(batch, "get_unanalyzed_videos_paginated", lambda *args: [video])
+    monkeypatch.setattr(batch, "get_unanalyzed_videos_paginated", lambda *args, **options: [video])
     monkeypatch.setattr(progress, "save_analysis_progress", lambda *args: None)
     monkeypatch.setattr(analyzer_module, "has_analysis", lambda *args: False)
     monkeypatch.setattr(thumbnail, "download_thumbnail", lambda _path: b"image")

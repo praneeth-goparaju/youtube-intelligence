@@ -245,3 +245,158 @@ class TestDeepMerge:
         result = deep_merge(base, overlay)
 
         assert result == {"a": [4, 5]}
+
+
+class TestScripts:
+    """Titles are not only Telugu, Hindi and English."""
+
+    @pytest.mark.parametrize(
+        ("title", "script", "language"),
+        [
+            ("சிக்கன் பிரியாணி செய்வது எப்படி", "tamil", "tamil"),
+            ("ಚಿಕನ್ ಬಿರಿಯಾನಿ ಮಾಡುವ ವಿಧಾನ", "kannada", "kannada"),
+            ("ചിക്കൻ ബിരിയാണി ഉണ്ടാക്കുന്ന വിധം", "malayalam", "malayalam"),
+            ("চিকেন বিরিয়ানি রেসিপি", "bengali", "bengali"),
+            ("ચિકન બિરયાની બનાવવાની રીત", "gujarati", "gujarati"),
+            ("ਚਿਕਨ ਬਿਰਯਾਨੀ ਬਣਾਉਣ ਦਾ ਤਰੀਕਾ", "gurmukhi", "punjabi"),
+            ("ଚିକେନ୍ ବିରିୟାନି", "odia", "odia"),
+            ("Рецепт плова", "other", "other"),
+        ],
+    )
+    def test_a_title_in_another_script_is_not_called_english(self, title, script, language):
+        result = extract_local_features(title, "")
+
+        assert result["language"]["scripts"] == [script]
+        assert result["language"]["languages"] == [language]
+        assert result["language"]["primaryLanguage"] == language
+        assert result["language"]["secondaryLanguage"] == "none"
+        assert result["language"]["englishRatio"] == 0
+        assert result["formatting"]["hasSpecialChars"] is False
+        assert result["formatting"]["hasEmoji"] is False
+
+    @pytest.mark.parametrize("title", ["", "2024", "🔥🔥🔥"])
+    def test_a_title_without_letters_has_no_language(self, title):
+        language = extract_local_features(title, "")["language"]
+        assert language["languages"] == ["none"]
+        assert language["primaryLanguage"] == "none"
+        assert language["scripts"] == []
+
+    def test_the_language_with_most_letters_is_first(self):
+        language = extract_local_features("சிக்கன் பிரியாணி செய்வது எப்படி Recipe", "")["language"]
+        assert language["primaryLanguage"] == "tamil"
+        assert language["secondaryLanguage"] == "english"
+
+    @pytest.mark.parametrize("title", ["సాఫ్ట్\u200cవేర్ ఉద్యోగం", "क\u200dष और रसोई", "रसोई। भाग १"])
+    def test_joiners_and_vowel_signs_are_no_symbols(self, title):
+        formatting = extract_local_features(title, "")["formatting"]
+        assert formatting["hasSpecialChars"] is False
+        assert formatting["hasEmoji"] is False
+
+    def test_a_joined_emoji_stays_one_emoji(self):
+        formatting = extract_local_features("Dinner 👨‍👩‍👧 today", "")["formatting"]
+        assert formatting["hasEmoji"] is True
+        assert "👨‍👩‍👧" in formatting["emojiList"]
+        assert formatting["hasSpecialChars"] is False
+
+    def test_a_degree_sign_is_no_emoji(self):
+        assert extract_local_features("Bake at 180°C", "")["formatting"]["hasEmoji"] is False
+
+    def test_hashtags_keep_their_vowel_signs(self):
+        formatting = extract_local_features("खाना #रेसिपी #தமிழ் #వంటలు।", "")["formatting"]
+        assert formatting["hashtags"] == "#रेसिपी, #தமிழ், #వంటలు"
+
+
+def monetization(description):
+    return extract_local_features("Recipe", description)["descriptionAnalysis"]["monetization"]
+
+
+def links(description):
+    return extract_local_features("Recipe", description)["descriptionAnalysis"]["links"]
+
+
+def ctas(description):
+    return extract_local_features("Recipe", description)["descriptionAnalysis"]["ctas"]
+
+
+class TestOrdinaryWords:
+    """Words that also have a plain meaning in a recipe or in an address."""
+
+    @pytest.mark.parametrize(
+        "description",
+        [
+            "Store in the fridge for 3 days.",
+            "Buy paneer at any Indian store near you.",
+            "I found it in a small shop in Weimar.",
+            "Dinner around the bonfire",
+        ],
+    )
+    def test_storing_food_is_no_merch(self, description):
+        assert monetization(description)["hasMerchLink"] is False
+
+    @pytest.mark.parametrize(
+        "description",
+        [
+            "Get the merch",
+            "Our merchandise is back",
+            "Visit my shop: https://example.com/shop",
+            "Order the apron in our online store",
+            "Shop: https://example.com",
+            "https://shop.example.com",
+            "https://kitchen.myshopify.com",
+            "https://teespring.com/stores/kitchen",
+            "https://www.bonfire.com/kitchen",
+        ],
+    )
+    def test_merch_is_found(self, description):
+        assert monetization(description)["hasMerchLink"] is True
+
+    @pytest.mark.parametrize("domain", ["netflix.com", "dropbox.com", "wix.com", "fb.com.example.org", "notbit.ly"])
+    def test_a_similar_address_is_only_a_website(self, domain):
+        found = links(f"See https://{domain}/page")
+        assert found["hasWebsiteLink"] is True
+        assert found["hasSocialMediaLinks"] is False
+        assert found["hasAffiliateLinks"] is False
+
+    @pytest.mark.parametrize(
+        "address", ["x.com/chef", "www.instagram.com/chef", "m.facebook.com/chef", "X.com:443/chef"]
+    )
+    def test_social_links_are_found(self, address):
+        assert links(f"https://{address}")["hasSocialMediaLinks"] is True
+
+    @pytest.mark.parametrize(
+        "description",
+        [
+            "Goes well with dishes like biryani.",
+            "I would like to thank you.",
+            "Cook it as long as you like.",
+            "Vegetables like karela",
+            "Toppings like cheese, or desserts like pannacotta",
+            "We are a like-minded group",
+        ],
+    )
+    def test_comparing_dishes_is_no_call_to_like(self, description):
+        assert ctas(description)["hasLikeCTA"] is False
+
+    @pytest.mark.parametrize(
+        "description",
+        [
+            "Like this video and comment below",
+            "If you liked the video, tell me",
+            "Like and subscribe!",
+            "LIKE | SHARE | SUBSCRIBE",
+            "Subscribe, like and comment",
+            "Please like",
+            "Don't forget to like",
+            "Hit the like button",
+            "Give it a like",
+            "Video ko like karein",
+            "Like cheyandi",
+            "👍 if you try it",
+        ],
+    )
+    def test_calls_to_like_are_found(self, description):
+        assert ctas(description)["hasLikeCTA"] is True
+
+    def test_a_sandwich_is_no_call_to_subscribe(self):
+        assert ctas("Meatball sub with cheese")["hasSubscribeCTA"] is False
+        assert ctas("Sub to the channel")["hasSubscribeCTA"] is True

@@ -51,14 +51,12 @@ class Config(BaseGeminiConfig):
 
     GEMINI_MODEL: str = GEMINI_MODEL
 
-    BATCH_SIZE: int = 10
     MAX_RETRIES: int = 3
     RETRY_DELAY: float = 1.0
     REQUEST_DELAY: float = 0.5
 
     GCS_BUCKET_URI: str = ""
     BATCH_POLL_INTERVAL: int = 60
-    BATCH_MAX_REQUESTS: int = 680  # Tier 1 enqueued token limit (~3M / ~4.4K tokens per request)
 
     PROJECT_ROOT: Path = PROJECT_ROOT
 
@@ -69,7 +67,8 @@ class Config(BaseGeminiConfig):
             return
 
         cls.load_gemini_config()
-        cls.BATCH_SIZE = int(get_env("BATCH_SIZE", False, "10"))
+        cls.RETRY_DELAY = float(get_env("RETRY_DELAY", False, "1.0"))
+        cls.REQUEST_DELAY = float(get_env("REQUEST_DELAY", False, "0.5"))
         cls.GCS_BUCKET_URI = f"gs://{cls.FIREBASE_STORAGE_BUCKET}"
         cls.BATCH_POLL_INTERVAL = int(get_env("BATCH_POLL_INTERVAL", False, "60"))
         cls._loaded = True

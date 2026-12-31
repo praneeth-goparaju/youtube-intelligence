@@ -6,6 +6,7 @@ with the proper request format for thumbnail and title_description analysis.
 
 import json
 import os
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,10 +19,9 @@ from shared.constants import (
 from ..config import config, logger
 from ..firebase_client import (
     download_thumbnail,
-    get_all_channel_videos_for_batch,
     get_all_channels,
-    get_analyzed_video_ids,
     get_channel,
+    iter_unanalyzed_videos,
 )
 from ..prompts import (
     THUMBNAIL_SYSTEM_INSTRUCTION,
@@ -121,10 +121,44 @@ def _resolve_refs(node: Any, defs: dict[str, Any]) -> Any:
     return node
 
 
+class UnanalyzedVideos:
+    """The videos that still need an analysis, over all channels.
+
+    One instance keeps its place between batches, so a run with many small batches reads every video once.
+    """
+
+    def __init__(self, analysis_type: str, channel_id: str | None = None, retry_failed: bool = False):
+        if channel_id:
+            channel = get_channel(channel_id)
+            if not channel:
+                raise ValueError(f"Channel not found: {channel_id}")
+            self._channels = [channel]
+        else:
+            self._channels = get_all_channels()
+        self.analysis_type = analysis_type
+        self.total_channels = len(self._channels)
+        self.channels_started = 0
+        self._videos = self._iterate(retry_failed)
+
+    def _iterate(self, retry_failed: bool) -> Iterator[tuple[str, dict[str, Any]]]:
+        for channel in self._channels:
+            channel_id = channel["id"]
+            self.channels_started += 1
+            name = channel.get("title", channel.get("name", channel_id))
+            print(f"  [{self.channels_started}/{self.total_channels}] {name[:35]}")
+            for video in iter_unanalyzed_videos(channel_id, self.analysis_type, retry_failed=retry_failed):
+                yield channel_id, video
+
+    def __iter__(self) -> Iterator[tuple[str, dict[str, Any]]]:
+        return self._videos
+
+
 def prepare_batch_requests(
     analysis_type: str,
     channel_id: str | None = None,
     batch_size: int = 50000,
+    videos: UnanalyzedVideos | None = None,
+    retry_failed: bool = False,
 ) -> tuple[str, int]:
     """Prepare a JSONL file with batch requests for unanalyzed videos.
 
@@ -132,6 +166,8 @@ def prepare_batch_requests(
         analysis_type: 'thumbnail' or 'title_description'.
         channel_id: Optional single channel ID. If None, processes all channels.
         batch_size: Maximum requests per JSONL file.
+        videos: Where to continue. If None, starts with the first channel.
+        retry_failed: Include videos whose analysis failed too often.
 
     Returns:
         Tuple of (jsonl_file_path, request_count).
@@ -139,91 +175,47 @@ def prepare_batch_requests(
     if analysis_type not in (ANALYSIS_TYPE_THUMBNAIL, ANALYSIS_TYPE_TITLE_DESCRIPTION):
         raise ValueError(f"Unknown analysis type: {analysis_type}")
 
-    if channel_id:
-        channel = get_channel(channel_id)
-        if not channel:
-            raise ValueError(f"Channel not found: {channel_id}")
-        channels = [channel]
-    else:
-        channels = get_all_channels()
+    print(f"\nPreparing {analysis_type} batch requests (batch size: {batch_size})...\n")
+    if videos is None:
+        videos = UnanalyzedVideos(analysis_type, channel_id, retry_failed)
 
     timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     output_dir = os.path.join(config.PROJECT_ROOT, "data", "batch")
     os.makedirs(output_dir, exist_ok=True)
     jsonl_path = os.path.join(output_dir, f"batch_{analysis_type}_{timestamp}.jsonl")
+    unfinished_path = f"{jsonl_path}.unfinished"
 
     request_count = 0
-    already_analyzed = 0
     missing_data = 0
-    channels_scanned = 0
-    channels_with_work = 0
-    total_channels = len(channels)
 
-    print(f"\nPreparing {analysis_type} batch requests...")
-    print(f"Scanning up to {total_channels} channels (batch size: {batch_size})...\n")
-
-    with open(jsonl_path, "w") as f:
-        for channel in channels:
-            if request_count >= batch_size:
-                break
-
-            ch_id = channel["id"]
-            ch_name = channel.get("title", channel.get("name", ch_id))
-            channels_scanned += 1
-
-            print(f"  [{channels_scanned}/{total_channels}] {ch_name[:35]}...", end=" ", flush=True)
-
-            videos = get_all_channel_videos_for_batch(ch_id)
-            video_ids = [v["id"] for v in videos]
-
-            analyzed_set = get_analyzed_video_ids(ch_id, analysis_type, video_ids)
-
-            ch_needs = 0
-            ch_analyzed = len(analyzed_set)
-            already_analyzed += ch_analyzed
-
-            for video in videos:
-                if request_count >= batch_size:
-                    break
-
-                video_id = video["id"]
-
-                if video_id in analyzed_set:
-                    continue
-
-                request = _build_request(analysis_type, ch_id, video_id, video)
+    # The submit phase only looks for *.jsonl, so an interrupted run leaves nothing it could submit.
+    with open(unfinished_path, "w") as f:
+        if batch_size > 0:
+            for ch_id, video in videos:
+                request = _build_request(analysis_type, ch_id, video["id"], video)
                 if request is None:
                     missing_data += 1
                     continue
 
                 f.write(json.dumps(request) + "\n")
                 request_count += 1
-                ch_needs += 1
+                if request_count >= batch_size:
+                    break
 
-            if ch_needs > 0:
-                channels_with_work += 1
-                print(f"+{ch_needs} new  (total: {request_count})")
-            else:
-                print(f"all {ch_analyzed} done")
-
-    remaining = total_channels - channels_scanned
     print("\n  Batch preparation complete:")
     print(
         f"    Requests written:  {request_count}" + (" (hit batch size limit)" if request_count >= batch_size else "")
     )
-    print(f"    Already analyzed:  {already_analyzed}")
     print(f"    Missing data:      {missing_data}")
-    print(
-        f"    Channels scanned:  {channels_scanned}/{total_channels}"
-        + (f" ({remaining} skipped — batch full)" if remaining > 0 else "")
-    )
-    print(f"    Output file:       {jsonl_path}")
+    print(f"    Channels scanned:  {videos.channels_started}/{videos.total_channels}")
 
     if request_count == 0:
-        os.remove(jsonl_path)
+        os.remove(unfinished_path)
         print("  No requests to process — all videos already analyzed.")
         return "", 0
 
+    os.replace(unfinished_path, jsonl_path)
+    print(f"    Output file:       {jsonl_path}")
     return jsonl_path, request_count
 
 

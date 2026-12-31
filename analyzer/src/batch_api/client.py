@@ -19,6 +19,9 @@ COMPLETED_STATES = {
     "JOB_STATE_EXPIRED",
 }
 
+REQUEST_TIMEOUT_MS = 120_000
+FILE_TIMEOUT_MS = 600_000
+
 _client: genai.Client | None = None
 
 
@@ -37,7 +40,9 @@ def get_client() -> genai.Client:
     """Get or create the google-genai client."""
     global _client
     if _client is None:
-        _client = genai.Client(api_key=config.GOOGLE_API_KEY)
+        _client = genai.Client(
+            api_key=config.GOOGLE_API_KEY, http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS)
+        )
     return _client
 
 
@@ -54,7 +59,11 @@ def upload_jsonl_file(file_path: str, display_name: str) -> str:
     client = get_client()
     uploaded = client.files.upload(
         file=file_path,
-        config=types.UploadFileConfig(display_name=display_name, mime_type="application/jsonl"),
+        config=types.UploadFileConfig(
+            display_name=display_name,
+            mime_type="application/jsonl",
+            http_options=types.HttpOptions(timeout=FILE_TIMEOUT_MS),
+        ),
     )
     logger.info(f"Uploaded {file_path} as {uploaded.name}")
     return uploaded.name
@@ -177,7 +186,9 @@ def download_result_file(file_name: str, output_path: str) -> str:
         The local output path.
     """
     client = get_client()
-    response = client.files.download(file=file_name)
+    response = client.files.download(
+        file=file_name, config=types.DownloadFileConfig(http_options=types.HttpOptions(timeout=FILE_TIMEOUT_MS))
+    )
     with open(output_path, "wb") as f:
         f.write(response)
     logger.info(f"Downloaded results to {output_path}")

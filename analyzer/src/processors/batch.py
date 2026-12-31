@@ -11,7 +11,7 @@ from shared.constants import ANALYSIS_TYPES
 
 from ..analyzers import ThumbnailAnalyzer, TitleDescriptionAnalyzer
 from ..config import config, logger
-from ..firebase_client import get_all_channels, get_unanalyzed_videos_paginated
+from ..firebase_client import get_all_channels, get_unanalyzed_videos_paginated, record_analysis_failure
 from ..gemini_client import GeminiAPIError, GeminiRateLimitError, GeminiResponseError
 from .progress import ProgressTracker
 
@@ -21,14 +21,16 @@ DEFAULT_VIDEO_LIMIT = int(os.environ.get("DEFAULT_VIDEO_LIMIT", "10000"))
 class BatchProcessor:
     """Process videos in batches for analysis."""
 
-    def __init__(self, analysis_type: str):
+    def __init__(self, analysis_type: str, retry_failed: bool = False):
         """
         Initialize batch processor.
 
         Args:
             analysis_type: Type of analysis (thumbnail, title_description)
+            retry_failed: Include videos whose analysis failed too often
         """
         self.analysis_type = analysis_type
+        self.retry_failed = retry_failed
         self.progress = ProgressTracker(analysis_type)
 
         analyzers = {
@@ -105,7 +107,9 @@ class BatchProcessor:
             Processing statistics
         """
         effective_limit = limit or DEFAULT_VIDEO_LIMIT
-        videos = get_unanalyzed_videos_paginated(channel_id, self.analysis_type, effective_limit)
+        videos = get_unanalyzed_videos_paginated(
+            channel_id, self.analysis_type, effective_limit, retry_failed=self.retry_failed
+        )
 
         if not videos:
             print("  No unanalyzed videos found")
@@ -132,6 +136,7 @@ class BatchProcessor:
             except GeminiResponseError as e:
                 logger.error(f"Invalid Gemini response for {video_id}: {e}")
                 self.progress.record_failure()
+                record_analysis_failure(channel_id, video_id, self.analysis_type)
 
             except GeminiAPIError as e:
                 logger.error(f"Gemini API error for {video_id}: {e}")
@@ -188,12 +193,13 @@ class BatchProcessor:
         return None
 
 
-def run_all_analysis(limit_per_channel: int | None = None) -> dict[str, Any]:
+def run_all_analysis(limit_per_channel: int | None = None, retry_failed: bool = False) -> dict[str, Any]:
     """
     Run all analysis types on all channels.
 
     Args:
         limit_per_channel: Maximum videos per channel per analysis type
+        retry_failed: Include videos whose analysis failed too often
 
     Returns:
         Combined statistics
@@ -205,7 +211,7 @@ def run_all_analysis(limit_per_channel: int | None = None) -> dict[str, Any]:
         print(f"  STARTING {analysis_type.upper()} ANALYSIS")
         print(f"{'#' * 60}")
 
-        processor = BatchProcessor(analysis_type)
+        processor = BatchProcessor(analysis_type, retry_failed)
         results[analysis_type] = processor.process_all_channels(limit=limit_per_channel)
 
     print(f"\n\n{'=' * 60}")

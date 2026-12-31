@@ -4,6 +4,7 @@ Handles uploading JSONL files, creating batch jobs, and recording
 job metadata in the batch_jobs Firestore collection.
 """
 
+import os
 import random
 import re
 from datetime import UTC, datetime
@@ -65,6 +66,11 @@ def submit_batch(
     job = create_batch_job(GEMINI_MODEL, file_name)
     print(f"  Job created: {job.name}")
     print(f"  State: {job.state}")
+
+    # Renamed at once, so that a second `--phase submit` cannot pay for the same requests again.
+    if os.path.exists(jsonl_path):
+        os.replace(jsonl_path, f"{jsonl_path}.submitted")
+        jsonl_path = f"{jsonl_path}.submitted"
 
     job_id = job.name.replace("/", "_") if "/" in job.name else job.name
 
