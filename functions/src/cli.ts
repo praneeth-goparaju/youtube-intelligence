@@ -6,32 +6,12 @@
  */
 
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-import { GoogleGenAI } from '@google/genai';
 import * as fs from 'fs';
 import * as path from 'path';
-import type {
-  RecommendationRequest,
-  RecommendationResponse,
-  ContentType,
-  Insights,
-  ThumbnailInsights,
-  TitleInsights,
-  TimingInsights,
-  ContentGapInsights,
-  IdeaGenerationResponse,
-  VideoIdea,
-} from './types';
+import type { RecommendationRequest } from './types';
+import { RecommendationEngine } from './engine';
 import {
   sanitizeInput,
-  buildContext,
-  buildPrompt,
-  buildIdeasContext,
-  buildIdeasPrompt,
-  generateIdeasFromTemplates,
-  validateAndFillResponse,
-  generateFromTemplates,
-  getPostingRecommendation,
   resolveContentType,
   MAX_TOPIC_LENGTH,
   MAX_ANGLE_LENGTH,
@@ -39,8 +19,6 @@ import {
 } from './recommendation-core';
 import { formatRecommendation, formatIdeas } from './formatter';
 import { generateThumbnails } from './thumbnail-gen';
-import { parseIdeas } from './response-validation';
-import { generateGeminiJson, GEMINI_MODEL } from './gemini-client';
 
 function loadEnv(): void {
   const envPaths = [
@@ -69,7 +47,7 @@ function loadEnv(): void {
 
 loadEnv();
 
-function initFirebase(): Firestore {
+function initFirebase(): void {
   if (getApps().length === 0) {
     const projectId = process.env.FIREBASE_PROJECT_ID;
     const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
@@ -87,181 +65,6 @@ function initFirebase(): Firestore {
           privateKey,
         }),
       });
-    }
-  }
-  return getFirestore();
-}
-
-const db = initFirebase();
-
-async function getAllInsights(): Promise<Insights> {
-  const insights: Insights = {};
-
-  try {
-    const [thumbnails, titles, timing, contentGaps] = await Promise.all([
-      getInsightDocument<ThumbnailInsights>('thumbnails'),
-      getInsightDocument<TitleInsights>('titles'),
-      getInsightDocument<TimingInsights>('timing'),
-      getInsightDocument<ContentGapInsights>('contentGaps'),
-    ]);
-
-    if (thumbnails) insights.thumbnails = thumbnails;
-    if (titles) insights.titles = titles;
-    if (timing) insights.timing = timing;
-    if (contentGaps) insights.contentGaps = contentGaps;
-  } catch (error) {
-    console.warn('Could not fetch insights from Firestore:', error);
-  }
-
-  return insights;
-}
-
-async function getInsightDocument<T>(type: string): Promise<T | null> {
-  try {
-    const doc = await db.collection('insights').doc(type).get();
-    if (doc.exists) {
-      return doc.data() as T;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function getInsightsVersion(insights: Insights): string | null {
-  return insights.thumbnails?.generatedAt || null;
-}
-
-let geminiClient: GoogleGenAI | undefined;
-
-function getGeminiClient(): GoogleGenAI {
-  if (geminiClient) return geminiClient;
-  const apiKey = process.env.GOOGLE_API_KEY;
-  if (!apiKey) {
-    throw new Error('GOOGLE_API_KEY not found in environment variables');
-  }
-  geminiClient = new GoogleGenAI({ apiKey });
-  return geminiClient;
-}
-
-async function generateWithGemini(prompt: string): Promise<string> {
-  return generateGeminiJson(getGeminiClient(), prompt);
-}
-
-class CLIRecommendationEngine {
-  private insights: Insights = {};
-  private insightsVersion: string | null = null;
-
-  private async loadInsights(): Promise<boolean> {
-    console.log('Loading insights from Firestore...');
-    this.insights = await getAllInsights();
-    this.insightsVersion = getInsightsVersion(this.insights);
-    const hasData = Object.keys(this.insights).length > 0;
-    console.log(hasData ? `✓ Loaded insights (version: ${this.insightsVersion})` : '⚠ No insights available');
-    return hasData;
-  }
-
-  async generateRecommendation(request: RecommendationRequest): Promise<RecommendationResponse> {
-    const { topic, type = 'recipe', angle, audience = 'Telugu audience' } = request;
-
-    const safeTopic = sanitizeInput(topic, MAX_TOPIC_LENGTH);
-    const safeAngle = sanitizeInput(angle, MAX_ANGLE_LENGTH);
-    const safeAudience = sanitizeInput(audience, MAX_AUDIENCE_LENGTH);
-
-    if (!safeTopic) {
-      throw new Error('Topic is required');
-    }
-
-    console.log(`\nGenerating recommendation for: "${safeTopic}" (${type})`);
-
-    const hasInsightsData = await this.loadInsights();
-
-    let recommendation: RecommendationResponse;
-    let fallbackUsed = false;
-
-    try {
-      if (hasInsightsData) {
-        console.log('Generating with Gemini AI...');
-        recommendation = await this.generateWithAI(safeTopic, type, safeAngle, safeAudience);
-        console.log('✓ AI generation complete');
-      } else {
-        console.log('Using template-based generation...');
-        recommendation = generateFromTemplates(safeTopic, type, safeAngle, safeAudience, this.insights, this.insightsVersion);
-        fallbackUsed = true;
-      }
-    } catch (error) {
-      console.warn('AI generation failed, using templates:', error);
-      recommendation = generateFromTemplates(safeTopic, type, safeAngle, safeAudience, this.insights, this.insightsVersion);
-      fallbackUsed = true;
-    }
-
-    recommendation.posting = getPostingRecommendation(this.insights);
-    recommendation.metadata = {
-      ...recommendation.metadata,
-      generatedAt: new Date().toISOString(),
-      modelUsed: fallbackUsed ? 'template' : GEMINI_MODEL,
-      insightsVersion: this.insightsVersion,
-      fallbackUsed,
-    };
-
-    return recommendation;
-  }
-
-  async generateIdeas(type?: ContentType): Promise<IdeaGenerationResponse> {
-    console.log(`\nGenerating video ideas${type ? ` for type: ${type}` : ''}...`);
-
-    const hasInsightsData = await this.loadInsights();
-
-    let ideas: VideoIdea[];
-    let fallbackUsed = false;
-
-    try {
-      if (hasInsightsData) {
-        console.log('Generating ideas with Gemini AI...');
-        const context = buildIdeasContext(this.insights);
-        const prompt = buildIdeasPrompt(type, context);
-        const responseText = await generateWithGemini(prompt);
-        ideas = parseIdeas(JSON.parse(responseText), type);
-        console.log(`✓ AI generated ${ideas.length} ideas`);
-      } else {
-        console.log('Using template-based idea generation...');
-        ideas = generateIdeasFromTemplates(type, this.insights);
-        fallbackUsed = true;
-      }
-    } catch (error) {
-      console.warn('AI idea generation failed, using templates:', error);
-      ideas = generateIdeasFromTemplates(type, this.insights);
-      fallbackUsed = true;
-    }
-
-    return {
-      ideas,
-      metadata: {
-        generatedAt: new Date().toISOString(),
-        modelUsed: fallbackUsed ? 'template' : GEMINI_MODEL,
-        insightsVersion: this.insightsVersion,
-        fallbackUsed,
-      },
-    };
-  }
-
-  private async generateWithAI(
-    topic: string,
-    type: ContentType,
-    angle: string | undefined,
-    audience: string
-  ): Promise<RecommendationResponse> {
-    const context = buildContext(this.insights);
-    const prompt = buildPrompt(topic, type, angle, audience, context);
-    const responseText = await generateWithGemini(prompt);
-
-    try {
-      const parsed = JSON.parse(responseText);
-      return validateAndFillResponse(parsed, topic, type, this.insights, this.insightsVersion, GEMINI_MODEL);
-    } catch (parseError) {
-      console.error('Failed to parse AI response. Raw text (first 500 chars):');
-      console.error(responseText.slice(0, 500));
-      throw new Error(`Invalid AI response format: ${parseError instanceof Error ? parseError.message : parseError}`);
     }
   }
 }
@@ -358,6 +161,12 @@ Environment Variables (in .env):
 `);
 }
 
+/** Say whether Gemini wrote the answer or the templates did, and from which insights. */
+function printSource(metadata: { fallbackUsed: boolean; insightsVersion: string | null }): void {
+  const insights = metadata.insightsVersion ? `insights from ${metadata.insightsVersion}` : 'no insights available';
+  console.log(metadata.fallbackUsed ? `⚠ Used the templates (${insights})` : `✓ AI generation complete (${insights})`);
+}
+
 async function main(): Promise<void> {
   const args = parseArgs();
 
@@ -366,11 +175,14 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  const engine = new CLIRecommendationEngine();
+  initFirebase();
+  const engine = new RecommendationEngine();
 
   if (args.ideas) {
     try {
+      console.log(`\nGenerating video ideas${args.type ? ` for type: ${args.type}` : ''}...`);
       const response = await engine.generateIdeas(args.type);
+      printSource(response.metadata);
 
       if (args.output) {
         fs.writeFileSync(args.output, JSON.stringify(response, null, 2));
@@ -385,19 +197,22 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (!args.topic) {
+  const topic = sanitizeInput(args.topic, MAX_TOPIC_LENGTH);
+  if (!topic) {
     console.error('Error: --topic is required (or use --ideas)\n');
     printHelp();
     process.exit(1);
   }
 
   try {
+    console.log(`\nGenerating recommendation for: "${topic}" (${args.type ?? 'recipe'})`);
     const recommendation = await engine.generateRecommendation({
-      topic: args.topic,
+      topic,
       type: args.type,
-      angle: args.angle,
-      audience: args.audience,
+      angle: sanitizeInput(args.angle, MAX_ANGLE_LENGTH) || undefined,
+      audience: sanitizeInput(args.audience, MAX_AUDIENCE_LENGTH) || undefined,
     });
+    printSource(recommendation.metadata);
 
     if (args.output) {
       const output = JSON.stringify(recommendation, null, 2);

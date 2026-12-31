@@ -20,17 +20,6 @@ export async function saveChannel(channel: Omit<Channel, 'thumbnailStoragePath'>
   await db.collection(CHANNELS_COLLECTION).doc(channel.channelId).set(channel, { merge: true });
 }
 
-export async function getChannel(channelId: string): Promise<Channel | null> {
-  const db = getDb();
-  const doc = await db.collection(CHANNELS_COLLECTION).doc(channelId).get();
-  return doc.exists ? (doc.data() as Channel) : null;
-}
-
-export async function saveVideo(channelId: string, video: Video): Promise<void> {
-  const db = getDb();
-  await videoDoc(db, channelId, video.videoId).set(video, { merge: true });
-}
-
 const MAX_BATCH_SIZE = 500;
 
 /**
@@ -57,24 +46,6 @@ export async function saveVideosBatch(channelId: string, videos: Video[]): Promi
       throw new Error(`Failed to save video batch for channel ${channelId} (chunk ${Math.floor(i / MAX_BATCH_SIZE) + 1}): ${(error as Error).message}`);
     }
   }
-}
-
-export async function getVideo(channelId: string, videoId: string): Promise<Video | null> {
-  const db = getDb();
-  const doc = await videoDoc(db, channelId, videoId).get();
-  return doc.exists ? (doc.data() as Video) : null;
-}
-
-export async function videoExists(channelId: string, videoId: string): Promise<boolean> {
-  const db = getDb();
-  const doc = await videoDoc(db, channelId, videoId).get();
-  return doc.exists;
-}
-
-export async function getChannelVideos(channelId: string): Promise<Video[]> {
-  const db = getDb();
-  const snapshot = await videosCollection(db, channelId).get();
-  return snapshot.docs.map((doc) => doc.data() as Video);
 }
 
 export async function getVideoCount(channelId: string): Promise<number> {
@@ -113,24 +84,6 @@ export async function getAllProgress(): Promise<ScrapeProgress[]> {
   return snapshot.docs.map((doc) => doc.data() as ScrapeProgress);
 }
 
-export async function deleteProgress(channelId: string): Promise<void> {
-  const db = getDb();
-  await db.collection(PROGRESS_COLLECTION).doc(channelId).delete();
-}
-
-export async function deleteAllProgress(): Promise<void> {
-  const db = getDb();
-  const snapshot = await db.collection(PROGRESS_COLLECTION).get();
-
-  const docs = snapshot.docs;
-  for (let i = 0; i < docs.length; i += MAX_BATCH_SIZE) {
-    const chunk = docs.slice(i, i + MAX_BATCH_SIZE);
-    const batch = db.batch();
-    chunk.forEach((doc) => batch.delete(doc.ref));
-    await batch.commit();
-  }
-}
-
 export function createInitialProgress(
   channelId: string,
   channelTitle: string,
@@ -156,46 +109,6 @@ export function createInitialProgress(
     errorStack: null,
     retryCount: 0,
   };
-}
-
-/**
- * Check which video IDs already exist in Firestore for a channel.
- */
-export async function getExistingVideoIds(channelId: string, videoIds: string[]): Promise<Set<string>> {
-  if (videoIds.length === 0) return new Set();
-
-  const db = getDb();
-  const existing = new Set<string>();
-
-  const BATCH_SIZE = 100;
-  for (let i = 0; i < videoIds.length; i += BATCH_SIZE) {
-    const batch = videoIds.slice(i, i + BATCH_SIZE);
-    const refs = batch.map((id) => videoDoc(db, channelId, id));
-
-    const docs = await db.getAll(...refs);
-    for (const doc of docs) {
-      if (doc.exists) {
-        existing.add(doc.id);
-      }
-    }
-  }
-
-  return existing;
-}
-
-export async function updateChannelStats(
-  channelId: string,
-  stats: {
-    avgViewsPerVideo?: number;
-    avgEngagementRate?: number;
-    uploadFrequency?: string;
-  }
-): Promise<void> {
-  const db = getDb();
-  await db.collection(CHANNELS_COLLECTION).doc(channelId).update({
-    ...stats,
-    lastUpdatedAt: Timestamp.now(),
-  });
 }
 
 /**
@@ -258,15 +171,4 @@ export async function getUnresolvedChannel(id: string): Promise<UnresolvedChanne
   const db = getDb();
   const doc = await db.collection(UNRESOLVED_COLLECTION).doc(id).get();
   return doc.exists ? (doc.data() as UnresolvedChannel) : null;
-}
-
-export async function getAllUnresolvedChannels(): Promise<UnresolvedChannel[]> {
-  const db = getDb();
-  const snapshot = await db.collection(UNRESOLVED_COLLECTION).get();
-  return snapshot.docs.map((doc) => doc.data() as UnresolvedChannel);
-}
-
-export async function deleteUnresolvedChannel(id: string): Promise<void> {
-  const db = getDb();
-  await db.collection(UNRESOLVED_COLLECTION).doc(id).delete();
 }

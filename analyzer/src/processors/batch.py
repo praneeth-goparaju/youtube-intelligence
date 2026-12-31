@@ -152,6 +152,7 @@ class BatchProcessor:
 
             time.sleep(config.REQUEST_DELAY)
 
+        self.progress.force_save()
         stats = self.progress.get_stats()
         print(f"  Completed: {stats['successful']} success, {stats['failed']} failed, {stats['skipped']} skipped")
 

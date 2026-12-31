@@ -147,37 +147,6 @@ export async function getProgressSummary(): Promise<{
   };
 }
 
-export async function getChannelsToProcess(
-  channelIds: string[]
-): Promise<{
-  toResume: string[];
-  toStart: string[];
-  completed: string[];
-}> {
-  const allProgress = await getAllProgress();
-  const progressMap = new Map(allProgress.map((p) => [p.channelId, p]));
-
-  const toResume: string[] = [];
-  const toStart: string[] = [];
-  const completed: string[] = [];
-
-  for (const channelId of channelIds) {
-    const progress = progressMap.get(channelId);
-
-    if (!progress) {
-      toStart.push(channelId);
-    } else if (progress.status === 'completed') {
-      completed.push(channelId);
-    } else if (progress.status === 'in_progress' || progress.status === 'pending') {
-      toResume.push(channelId);
-    } else if (progress.status === 'failed' && progress.retryCount < 3) {
-      toResume.push(channelId);
-    }
-  }
-
-  return { toResume, toStart, completed };
-}
-
 /**
  * Update progress after an incremental update of a completed channel.
  * Recounts saved records, advances the completed scan marker, and saves quota info.
@@ -248,9 +217,4 @@ export async function updateProgressForRefresh(
   progress.quotaDate = getPacificDate();
 
   await saveProgress(progress);
-}
-
-export async function isChannelCompleted(channelId: string): Promise<boolean> {
-  const progress = await getProgress(channelId);
-  return progress?.status === 'completed';
 }

@@ -1,12 +1,12 @@
 import { getApps, initializeApp } from 'firebase-admin/app';
-import { getFirestore, type Query } from 'firebase-admin/firestore';
+import { getFirestore, type Firestore, type Query } from 'firebase-admin/firestore';
 import type { Insights, ThumbnailInsights, TitleInsights, TimingInsights, ContentGapInsights } from './types';
 
-if (getApps().length === 0) {
-  initializeApp();
+/** Connects on first use, so that the command line tool can sign in with its own credentials before. */
+export function getDb(): Firestore {
+  if (getApps().length === 0) initializeApp();
+  return getFirestore();
 }
-
-const db = getFirestore();
 
 export async function getAllInsights(): Promise<Insights> {
   const insights: Insights = {};
@@ -32,35 +32,13 @@ export async function getAllInsights(): Promise<Insights> {
 
 async function getInsightDocument<T>(type: string): Promise<T | null> {
   try {
-    const doc = await db.collection('insights').doc(type).get();
+    const doc = await getDb().collection('insights').doc(type).get();
     if (doc.exists) {
       return doc.data() as T;
     }
     return null;
   } catch (error) {
-    console.warn(`Failed to fetch insight: ${type}`, error);
-    return null;
-  }
-}
-
-export async function hasInsights(): Promise<boolean> {
-  try {
-    const snapshot = await db.collection('insights').limit(1).get();
-    return !snapshot.empty;
-  } catch {
-    return false;
-  }
-}
-
-export async function getInsightsVersion(): Promise<string | null> {
-  try {
-    const doc = await db.collection('insights').doc('thumbnails').get();
-    if (doc.exists) {
-      const data = doc.data();
-      return data?.generatedAt || null;
-    }
-    return null;
-  } catch {
+    console.warn(`Failed to fetch insight ${type}: ${error instanceof Error ? error.message : error}`);
     return null;
   }
 }
@@ -78,7 +56,7 @@ export async function saveGeneration(data: {
   response: Record<string, unknown>;
 }): Promise<{ id: string; savedAt: string }> {
   const savedAt = new Date().toISOString();
-  const docRef = await db.collection('generations').add({
+  const docRef = await getDb().collection('generations').add({
     type: data.type,
     request: data.request,
     response: data.response,
@@ -94,7 +72,7 @@ export async function listGenerations(
   type?: 'ideas' | 'recommendation',
   limit = 50
 ): Promise<Array<{ id: string } & GenerationDoc>> {
-  let query: Query = db.collection('generations')
+  let query: Query = getDb().collection('generations')
     .orderBy('savedAt', 'desc')
     .limit(limit);
 

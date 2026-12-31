@@ -1,54 +1,7 @@
-import { config as dotenvConfig } from 'dotenv';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
-import { initializeApp, cert, getApps } from 'firebase-admin/app';
-import { getFirestore, Firestore } from 'firebase-admin/firestore';
+import type { Firestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
-import * as readline from 'readline';
 import { deleteThumbnailFiles, ThumbnailToDelete } from '../src/scraper/thumbnail-cleanup.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-dotenvConfig({ path: resolve(__dirname, '../../.env') });
-
-const COLORS = {
-  reset: '\x1b[0m',
-  green: '\x1b[32m',
-  red: '\x1b[31m',
-  yellow: '\x1b[33m',
-  cyan: '\x1b[36m',
-};
-
-function log(message: string, color = COLORS.reset): void {
-  console.log(`${color}${message}${COLORS.reset}`);
-}
-
-function initFirebase() {
-  if (getApps().length === 0) {
-    initializeApp({
-      credential: cert({
-        projectId: process.env.FIREBASE_PROJECT_ID!,
-        clientEmail: process.env.FIREBASE_CLIENT_EMAIL!,
-        privateKey: process.env.FIREBASE_PRIVATE_KEY!.replace(/\\n/g, '\n'),
-      }),
-      storageBucket: process.env.FIREBASE_STORAGE_BUCKET,
-    });
-  }
-  return { db: getFirestore(), bucket: getStorage().bucket() };
-}
-
-async function askConfirmation(message: string): Promise<boolean> {
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
-
-  return new Promise((resolve) => {
-    rl.question(`${message} (y/N): `, (answer) => {
-      rl.close();
-      resolve(answer.toLowerCase() === 'y');
-    });
-  });
-}
+import { COLORS, askConfirmation, initFirebase, log } from './shared.js';
 
 async function findShortsWithThumbnails(db: Firestore): Promise<ThumbnailToDelete[]> {
   const channelsSnapshot = await db.collection('channels').get();
@@ -84,7 +37,8 @@ async function main(): Promise<void> {
   console.log('='.repeat(60) + '\n');
 
   try {
-    const { db, bucket } = initFirebase();
+    const db = initFirebase();
+    const bucket = getStorage().bucket();
 
     log('Scanning for shorts with thumbnails...', COLORS.cyan);
     const shorts = await findShortsWithThumbnails(db);
