@@ -47,18 +47,28 @@ def check_insights_contract():
     from insights.src.main import generate_content_type_profile, get_views_per_subscriber
     from insights.src.recommender_bridge import generate_recommender_documents
 
+    # 100 recipes about one subject, too common to be an opportunity, and 10 about a rare one that does well.
     videos = [
         {
             "video": {
-                "calculated": {"viewsPerSubscriber": i + 1, "publishDayOfWeek": "Monday", "publishHourIST": 12},
+                "calculated": {
+                    "viewsPerSubscriber": (i + 1) / 50 if i < 100 else 4,
+                    "publishDayOfWeek": "Monday" if i % 4 else "Friday",
+                    "publishHourIST": 12,
+                },
             },
             "title_analysis": {
                 "contentSignals": {"contentType": "recipe", "isRecipe": True},
+                "structure": {"pattern": f"free text {i}", "patternType": "question" if i >= 90 else "statement"},
                 "hooks": {"powerWords": "secret, easy" if i >= 90 else "simple"},
-                "keywords": {"niche": "cooking", "primaryKeyword": "rare" if i >= 98 else "recipe"},
+                "keywords": {
+                    "niche": "cooking",
+                    "subNiche": "biryani" if i < 100 else "millet dosa",
+                    "primaryKeyword": "rare" if i >= 105 else "recipe",
+                },
             },
         }
-        for i in range(100)
+        for i in range(110)
     ]
     profile = generate_content_type_profile("recipe", videos)
     analyzer = GapAnalyzer(videos, get_views_per_subscriber)
@@ -73,31 +83,43 @@ def check_insights_contract():
         video["video"]["calculated"].pop("publishDayOfWeek")
         video["video"]["calculated"].pop("publishHourIST")
     sparse = generate_recommender_documents({"recipe": generate_content_type_profile("recipe", videos)}, gaps)
+    # The day and the hour are known, but no slot has enough videos.
+    separate = {**full, "timing": {**full["timing"], "bestTimes": {**full["timing"]["bestTimes"], "optimal": {}}}}
     consumer_check = """
         const assert = require('node:assert/strict');
         const fs = require('node:fs');
         const core = require('./src/recommendation-core.ts');
-        const { formatRecommendation } = require('./src/formatter.ts');
-        const { full, sparse } = JSON.parse(fs.readFileSync(0, 'utf8'));
+        const { formatRecommendation, formatIdeas } = require('./src/formatter.ts');
+        const { full, sparse, separate } = JSON.parse(fs.readFileSync(0, 'utf8'));
         const context = core.buildContext(full);
         assert(context.includes('secret'));
-        assert(context.includes('cooking'));
-        assert.equal(core.getPostingRecommendation(full).bestDay, 'Monday');
+        assert.match(context, /question \\(\\d+\\.\\dx as common in top videos\\)/);
+        assert.match(context, /cooking\\/millet dosa \\(opportunity score: 100 of 100\\)/);
+        assert.match(core.getPostingRecommendation(full).reasoning, /^\\d+ videos published on (Monday|Friday) at 12:00 IST/);
+        assert.match(core.getPostingRecommendation(separate).reasoning, /measured separately/);
         const ideasContext = core.buildIdeasContext(full);
         assert(ideasContext.includes('rare'));
-        assert(ideasContext.includes('2.0% usage'));
+        assert(ideasContext.includes('4.5% usage'));
         assert(ideasContext.includes('recipe'));
-        for (const insights of [full, sparse]) {
+        assert.match(ideasContext, /cooking\\/millet dosa \\(opportunity: 100 of 100, 4\\.0 views per subscriber, videos: 10\\)/);
+        assert.match(core.generatePrediction('Hyderabadi Biryani', 'recipe', full, 'v1').riskFactors.join(), /saturated/);
+        for (const insights of [full, sparse, separate]) {
             const result = core.generateFromTemplates('Biryani', 'recipe', undefined, 'Telugu audience', insights, null);
             assert.doesNotThrow(() => formatRecommendation(result));
-            assert(!JSON.stringify(result).includes('undefined'));
             assert(result.tags.characterCount <= 500);
+            const ideas = core.generateIdeasFromTemplates('recipe', insights);
+            assert.equal(ideas[0].topic, 'millet dosa');
+            for (const idea of ideas) assert(idea.opportunityScore >= 1 && idea.opportunityScore <= 100, JSON.stringify(idea));
+            assert.doesNotThrow(() => formatIdeas({ ideas, metadata: result.metadata }));
+            for (const text of [JSON.stringify([result, ideas]), core.buildContext(insights), core.buildIdeasContext(insights)]) {
+                assert.doesNotMatch(text, /undefined|NaN|opportunity(?: score)?: 0/);
+            }
         }
         console.log('Python insights and TypeScript recommendations agree.');
     """
     subprocess.run(
         ["node", "--require", "tsx/cjs", "--eval", consumer_check],
-        input=json.dumps({"full": full, "sparse": sparse}),
+        input=json.dumps({"full": full, "sparse": sparse, "separate": separate}),
         text=True,
         cwd=ROOT / "functions",
         env=node_environment(),

@@ -3,7 +3,7 @@ import { cleanJsonResponse } from './response-validation';
 
 export const GEMINI_MODEL = 'gemini-2.5-flash';
 
-export async function generateGeminiJson(client: GoogleGenAI, prompt: string): Promise<string> {
+export async function generateGeminiJson(client: GoogleGenAI, prompt: string, timeoutMs = 120_000): Promise<string> {
   const response = await client.models.generateContent({
     model: GEMINI_MODEL,
     contents: prompt,
@@ -12,6 +12,7 @@ export async function generateGeminiJson(client: GoogleGenAI, prompt: string): P
       topP: 0.95,
       maxOutputTokens: 16384,
       responseMimeType: 'application/json',
+      httpOptions: { timeout: timeoutMs },
     },
   });
   const text = response.text;

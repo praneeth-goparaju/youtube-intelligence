@@ -57,6 +57,7 @@ export class RecommendationEngine {
     recommendation.posting = getPostingRecommendation(this.insights);
 
     recommendation.metadata = {
+      ...recommendation.metadata,
       generatedAt: new Date().toISOString(),
       modelUsed: fallbackUsed ? 'template' : GEMINI_MODEL,
       insightsVersion: this.insightsVersion,

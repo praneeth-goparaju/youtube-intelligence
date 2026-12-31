@@ -216,27 +216,37 @@ describe('withHttpGuards', () => {
 // requireCallableAuth
 // ============================================
 
-const callableRateLimit = { max: 100, windowMs: 1000 };
+const callableLimits = { perUser: { max: 100, windowMs: 1000 }, total: { max: 200, windowMs: 1000 } };
+const signedIn = { auth: { uid: 'user-1' } } as never;
 
 describe('requireCallableAuth', () => {
   it('throws unauthenticated when the request has no auth context', async () => {
     await expect(
-      requireCallableAuth({ auth: undefined } as never, callableRateLimit)
+      requireCallableAuth({ auth: undefined } as never, ['user-1'], callableLimits)
     ).rejects.toMatchObject({ code: 'unauthenticated' });
+    expect(mockCheckRateLimit).not.toHaveBeenCalled();
+  });
+
+  it.each([[[]], [['someone-else']], [['user-10', 'user']]])('refuses an account that is not in %j', async (allowed) => {
+    await expect(requireCallableAuth(signedIn, allowed, callableLimits)).rejects.toMatchObject({ code: 'permission-denied' });
     expect(mockCheckRateLimit).not.toHaveBeenCalled();
   });
 
   it('throws resource-exhausted when the UID is rate limited', async () => {
     mockCheckRateLimit.mockResolvedValue({ allowed: false, remaining: 0 });
-    await expect(
-      requireCallableAuth({ auth: { uid: 'user-1' } } as never, callableRateLimit)
-    ).rejects.toMatchObject({ code: 'resource-exhausted' });
+    await expect(requireCallableAuth(signedIn, ['user-1'], callableLimits)).rejects.toMatchObject({ code: 'resource-exhausted' });
+    expect(mockCheckRateLimit).toHaveBeenCalledTimes(1);
   });
 
-  it('returns the UID when authenticated and within the limit', async () => {
+  it('throws resource-exhausted when all accounts together reached the limit', async () => {
+    mockCheckRateLimit.mockImplementation(async (key) => ({ allowed: key === 'user-1', remaining: 0 }));
+    await expect(requireCallableAuth(signedIn, ['user-1'], callableLimits)).rejects.toMatchObject({ code: 'resource-exhausted' });
+  });
+
+  it('returns the UID when it is on the list and within both limits', async () => {
     mockCheckRateLimit.mockResolvedValue({ allowed: true, remaining: 99 });
-    const uid = await requireCallableAuth({ auth: { uid: 'user-1' } } as never, callableRateLimit);
-    expect(uid).toBe('user-1');
+    await expect(requireCallableAuth(signedIn, ['user-1'], callableLimits)).resolves.toBe('user-1');
     expect(mockCheckRateLimit).toHaveBeenCalledWith('user-1', 100, 1000);
+    expect(mockCheckRateLimit).toHaveBeenCalledWith('callables:total', 200, 1000);
   });
 });

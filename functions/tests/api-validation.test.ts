@@ -1,5 +1,8 @@
 import { EventEmitter } from 'events';
+import express from 'express';
+import type { AddressInfo } from 'net';
 import { recommend, ideas, getRecommendation, getIdeas, generationsSave, generationsList } from '../src/index';
+import { GEMINI_DEADLINE_MS } from '../src/gemini';
 import { getAllInsights, saveGeneration, listGenerations } from '../src/firebase';
 
 jest.mock('../src/firebase', () => ({
@@ -26,9 +29,11 @@ async function request(handler: typeof recommend, body: unknown, method = 'POST'
 
 beforeEach(() => {
   process.env.RECOMMEND_API_KEY = 'test-key';
+  process.env.ALLOWED_UIDS = 'test-user, second-user';
   jest.clearAllMocks();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -63,6 +68,40 @@ test.each([{ type: 'invalid' }, { type: ['ideas', 'recommendation'] }])('list re
 test('valid recommendation still reaches the engine', async () => {
   expect((await request(recommend, { topic: 'Biryani' })).statusCode).toBe(200);
   expect(getAllInsights).toHaveBeenCalled();
+});
+
+test('every endpoint that calls Gemini has time left for the template answer', () => {
+  for (const endpoint of [recommend, ideas, getRecommendation, getIdeas]) {
+    expect(Number(endpoint.__endpoint.timeoutSeconds) * 1000).toBeGreaterThanOrEqual(GEMINI_DEADLINE_MS + 10_000);
+  }
+});
+
+test.each([
+  ['getRecommendation', getRecommendation, { topic: 'Biryani' }], ['getIdeas', getIdeas, {}],
+] as const)('%s refuses a signed-in account that is not on the list', async (_name, callable, data) => {
+  await expect(callable.run({ data, auth: { uid: 'stranger' } } as never)).rejects.toMatchObject({ code: 'permission-denied' });
+  expect(getAllInsights).not.toHaveBeenCalled();
+  await callable.run({ data, auth: { uid: 'second-user' } } as never);
+  expect(getAllInsights).toHaveBeenCalled();
+});
+
+test.each([['getRecommendation', getRecommendation], ['getIdeas', getIdeas]] as const)('%s answers no website that is not configured', async (_name, callable) => {
+  const server = express().all('/', (req, res) => { void callable(req as never, res as never); }).listen(0, '127.0.0.1');
+  try {
+    await new Promise((resolve) => server.once('listening', resolve));
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, {
+      method: 'OPTIONS', headers: { origin: 'https://unknown.example', 'access-control-request-method': 'POST' },
+    });
+    expect(response.headers.get('access-control-allow-origin')).toBeNull();
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test('without a list of accounts the callables refuse everybody', async () => {
+  process.env.ALLOWED_UIDS = '';
+  await expect(getIdeas.run({ data: {}, auth: { uid: 'test-user' } } as never)).rejects.toMatchObject({ code: 'permission-denied' });
 });
 
 test('each endpoint binds only the secrets it needs', () => {

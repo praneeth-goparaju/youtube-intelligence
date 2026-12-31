@@ -1,6 +1,6 @@
 import { ApiError, GoogleGenAI } from '@google/genai';
 import { generateGeminiJson, GEMINI_MODEL } from '../src/gemini-client';
-import { generateWithGemini } from '../src/gemini';
+import { GEMINI_DEADLINE_MS, generateWithGemini } from '../src/gemini';
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
@@ -58,6 +58,52 @@ test('the Functions adapter retries a rate limit and returns the next SDK respon
   await jest.runAllTimersAsync();
   await result;
   expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+/** A server that accepts the request and never answers. */
+function silentServer() {
+  fetchMock.mockImplementation((_url, options) => new Promise((_resolve, reject) => {
+    options?.signal?.addEventListener('abort', () => reject(new DOMException('This operation was aborted', 'AbortError')));
+  }));
+}
+
+test('a Gemini that never answers is given up before the function is stopped', async () => {
+  jest.useFakeTimers();
+  silentServer();
+  const started = Date.now();
+  let ended = 0;
+  const result = generateWithGemini('Generate ideas').catch((error: Error) => { ended = Date.now(); return error; });
+  await jest.advanceTimersByTimeAsync(GEMINI_DEADLINE_MS + 1000);
+  expect(ended).toBeGreaterThan(0);
+  expect(ended - started).toBeLessThanOrEqual(GEMINI_DEADLINE_MS);
+  expect(await result).toBeInstanceOf(Error);
+  expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(2);
+});
+
+test('the time limit holds even when the request ignores the abort signal', async () => {
+  jest.useFakeTimers();
+  fetchMock.mockImplementation(() => new Promise(() => {}));
+  const result = expect(generateWithGemini('Generate ideas')).rejects.toThrow(/did not answer/);
+  await jest.advanceTimersByTimeAsync(GEMINI_DEADLINE_MS + 1000);
+  await result;
+});
+
+test('no new attempt starts when too little time is left for an answer', async () => {
+  jest.useFakeTimers();
+  fetchMock.mockImplementation(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 48_000));
+    return jsonResponse({ error: { code: 503, message: 'Overloaded' } }, 503);
+  });
+  const result = expect(generateWithGemini('Generate ideas')).rejects.toMatchObject({ status: 503 });
+  await jest.advanceTimersByTimeAsync(GEMINI_DEADLINE_MS + 1000);
+  await result;
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test.each([400, 401, 403, 404])('status %i will not get better, so it is not tried again', async (status) => {
+  fetchMock.mockImplementation(async () => jsonResponse({ error: { code: status, message: 'No' } }, status));
+  await expect(generateWithGemini('Generate ideas')).rejects.toMatchObject({ status });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 test('the Functions adapter stops after three failed attempts', async () => {

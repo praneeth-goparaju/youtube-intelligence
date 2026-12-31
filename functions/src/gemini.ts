@@ -17,42 +17,61 @@ function getClient(): GoogleGenAI {
   return client;
 }
 
-const MAX_RETRIES = 3;
+/**
+ * When to give up and answer from the templates. The endpoints that call Gemini have a longer
+ * timeoutSeconds, so there is time left to send that answer.
+ */
+export const GEMINI_DEADLINE_MS = 100_000;
+const CALL_TIMEOUT_MS = 55_000;
+/** An attempt with less time than this would be paid for and thrown away. */
+const MIN_ATTEMPT_MS = 10_000;
+
+const MAX_ATTEMPTS = 3;
 const BASE_DELAY_MS = 1000;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Reject after the time limit even if the request itself never settles. */
+async function withTimeLimit<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Gemini did not answer within ${Math.round(ms / 1000)} s`)), ms);
+  });
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A rejected request or a wrong key stays wrong. Rate limits, server faults and network errors can pass. */
+function canPass(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status === 429 || error.status >= 500;
+}
+
 /**
- * Generate recommendation using Gemini with retry logic
+ * Generate recommendation using Gemini with retry logic. Settles within GEMINI_DEADLINE_MS.
  */
 export async function generateWithGemini(prompt: string): Promise<string> {
   const client = getClient();
-  let lastError: Error | undefined;
+  const deadline = Date.now() + GEMINI_DEADLINE_MS;
 
-  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+  for (let attempt = 1; ; attempt++) {
+    const timeoutMs = Math.min(CALL_TIMEOUT_MS, deadline - Date.now());
     try {
-      return await generateGeminiJson(client, prompt);
+      return await withTimeLimit(generateGeminiJson(client, prompt, timeoutMs), timeoutMs);
     } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
-      const errorMessage = lastError.message;
-
-      const isRateLimit = (error instanceof ApiError && error.status === 429) ||
-        errorMessage.includes('429') || errorMessage.toLowerCase().includes('rate limit');
-
-      if (attempt < MAX_RETRIES - 1) {
-        const waitTime = isRateLimit
-          ? BASE_DELAY_MS * Math.pow(2, attempt) * 2
-          : BASE_DELAY_MS * Math.pow(2, attempt);
-
-        console.warn(`Gemini attempt ${attempt + 1} failed: ${errorMessage}. Retrying in ${waitTime}ms...`);
-        await delay(waitTime);
-      } else {
-        console.error(`Gemini generation failed after ${MAX_RETRIES} attempts:`, error);
+      const isRateLimit = error instanceof ApiError && error.status === 429;
+      const waitTime = BASE_DELAY_MS * 2 ** (attempt - 1) * (isRateLimit ? 2 : 1);
+      const timeLeft = deadline - Date.now() - waitTime;
+      if (attempt === MAX_ATTEMPTS || !canPass(error) || timeLeft < MIN_ATTEMPT_MS) {
+        console.error(`Gemini generation failed after ${attempt} attempts:`, error);
+        throw error;
       }
+      console.warn(`Gemini attempt ${attempt} failed: ${error instanceof Error ? error.message : error}. Retrying in ${waitTime}ms...`);
+      await delay(waitTime);
     }
   }
-
-  throw lastError || new Error('Gemini generation failed');
 }

@@ -57,10 +57,13 @@ The recommender runs as Firebase Functions (`recommend`, `ideas`, `generationsSa
 firebase functions:secrets:set GOOGLE_API_KEY      # Gemini key
 firebase functions:secrets:set RECOMMEND_API_KEY   # key clients send as "Authorization: Bearer <key>"
 echo 'ALLOWED_ORIGINS=https://your-app.example' > functions/.env
+echo 'ALLOWED_UIDS=<Firebase user ID>' >> functions/.env   # accounts that may use the callables, comma-separated
 cd functions && npm run deploy
 ```
 
-Requests without the bearer key are rejected, each key is limited to 100 requests an hour, `firestore.rules` lets only signed-in clients read channels, videos, analyses and insights, and `storage.rules` makes thumbnails public and read-only. For the local emulator (`npm run serve`), put both secrets in `functions/.secret.local`.
+Requests without the bearer key are rejected, each key is limited to 100 requests an hour, the callables work only for the accounts in `ALLOWED_UIDS`, `firestore.rules` lets only signed-in clients read channels, videos, analyses and insights, and `storage.rules` makes thumbnails public and read-only. For the local emulator (`npm run serve`), put both secrets in `functions/.secret.local`.
+
+When Gemini fails or does not answer in time, the API answers from built-in templates and sets `metadata.fallbackUsed`. When only a part of an answer is unusable, `metadata.templateSections` names the parts that come from the templates.
 
 ## Testing
 

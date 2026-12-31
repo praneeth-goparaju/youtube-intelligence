@@ -156,7 +156,10 @@ export interface ResponseMetadata {
   generatedAt: string;
   modelUsed: string;
   insightsVersion: string | null;
+  /** True when the whole answer comes from the templates. */
   fallbackUsed: boolean;
+  /** Parts of an AI answer that were unusable and come from the templates instead. */
+  templateSections?: string[];
 }
 
 export interface Insights {
@@ -205,7 +208,8 @@ export interface TitleInsights {
 
 export interface WinningPattern {
   pattern: string;
-  avgViews: number;
+  /** How many times more often the top 10% use it. Missing in documents from before 2027. */
+  lift?: number;
   sampleSize: number;
   examples: string[];
 }
@@ -222,25 +226,31 @@ export interface TimingInsights {
   bestTimes: {
     byDayOfWeek: DayPerformance[];
     byHourIST: HourPerformance[];
-    optimal: {
-      day: string;
-      hourIST: number;
-      multiplier: number;
-      description?: string;
-    };
+    /** The best day and hour together, or empty when no such slot has enough videos. */
+    optimal: Partial<PostingSlot>;
   };
+}
+
+export interface PostingSlot {
+  day: string;
+  hourIST: number;
+  multiplier: number;
+  videoCount: number;
+  description?: string;
 }
 
 export interface DayPerformance {
   day: string;
-  avgViews: number;
+  avgViewsPerSubscriber: number;
   multiplier: number;
+  videoCount: number;
 }
 
 export interface HourPerformance {
   hour: number;
-  avgViews: number;
+  avgViewsPerSubscriber: number;
   multiplier: number;
+  videoCount: number;
   label?: string;
 }
 
@@ -252,15 +262,21 @@ export interface ContentGapInsights {
   formatGaps?: { formatPerformance: FormatPerformance[]; recommendedFormats: FormatPerformance[] };
 }
 
-export interface ContentGap {
+export interface InsightTopic {
+  /** "niche" or "niche/subNiche". */
   topic: string;
-  avgViews: number;
+  niche?: string;
+  subNiche?: string;
+}
+
+export interface ContentGap extends InsightTopic {
+  avgViewsPerSubscriber: number;
   videoCount: number;
+  /** 1 to 100, where 100 is the best topic found. */
   opportunityScore: number;
 }
 
-export interface SaturatedTopic {
-  topic: string;
+export interface SaturatedTopic extends InsightTopic {
   competition: string;
 }
 
