@@ -1,0 +1,15 @@
+# Placeholders such as "MIIE..." in the setup instructions and made-up keys in tests.
+# One fingerprint per finding, never a rule or a path.
+286ebb4e10b4e9c8a66ef9fa42c7b2cf0eb6964f:README.md:private-key:171
+286ebb4e10b4e9c8a66ef9fa42c7b2cf0eb6964f:analyzer/README.md:private-key:271
+286ebb4e10b4e9c8a66ef9fa42c7b2cf0eb6964f:docs/DEPLOYMENT.md:private-key:62
+286ebb4e10b4e9c8a66ef9fa42c7b2cf0eb6964f:docs/TROUBLESHOOTING.md:private-key:354
+286ebb4e10b4e9c8a66ef9fa42c7b2cf0eb6964f:insights/README.md:private-key:406
+286ebb4e10b4e9c8a66ef9fa42c7b2cf0eb6964f:recommender/README.md:private-key:399
+286ebb4e10b4e9c8a66ef9fa42c7b2cf0eb6964f:scraper/README.md:private-key:303
+316c1252bc5db72961f376c1ecd78f3173451e50:requirements.md:private-key:211
+42479cc290592839108a590d9cdcf67ec9cc7ce3:analyzer/tests/conftest.py:private-key:12
+6725db78219cc909fb1a779307a232108c41e653:functions/README.md:private-key:53
+92425668c688978da7e17dfb45835a9e56fd188d:.env.example:private-key:13
+92425668c688978da7e17dfb45835a9e56fd188d:analyzer/tests/conftest.py:private-key:13
+e449f179674d59a19004b49ce4ec172f4912a225:analyzer/README.md:private-key:160

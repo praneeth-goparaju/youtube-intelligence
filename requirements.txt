@@ -2,12 +2,12 @@
 
 # Firebase & Core
 firebase-admin==7.1.0
-python-dotenv==1.2.1
+python-dotenv==1.2.5
 
 # Analyzer (Phase 2) - Gemini AI & Image Processing
 google-genai==2.29.0
 pydantic==2.12.5
-Pillow==11.3.0
+Pillow==13.0.0
 tqdm==4.67.1
 
 # Insights (Phase 3) - Statistical Analysis
@@ -16,4 +16,4 @@ numpy==2.0.2
 scipy==1.13.1
 
 # Testing
-pytest==8.4.2
+pytest==9.2.0
