@@ -1,4 +1,4 @@
-import { getYoutubeClient, addQuotaUsage } from './client.js';
+import { callYoutube } from './client.js';
 import { Timestamp } from 'firebase-admin/firestore';
 import { Channel, ChannelInput } from '../types/index.js';
 
@@ -43,24 +43,11 @@ function parseSubscriberCount(statistics: YouTubeChannelData['statistics']): num
 }
 
 export async function getChannelDetails(channelId: string): Promise<YouTubeChannelData | null> {
-  const youtube = getYoutubeClient();
-
-  try {
-    const response = await youtube.channels.list({
-      part: ['snippet', 'statistics', 'brandingSettings'],
-      id: [channelId],
-    });
-    addQuotaUsage(1);
-
-    const channel = response.data.items?.[0];
-    if (!channel) {
-      return null;
-    }
-
-    return channel as unknown as YouTubeChannelData;
-  } catch (error) {
-    throw new Error(`Failed to fetch channel ${channelId}: ${(error as Error).message}`);
-  }
+  const { items } = await callYoutube(1, (youtube) => youtube.channels.list({
+    part: ['snippet', 'statistics', 'brandingSettings'],
+    id: [channelId],
+  }));
+  return (items?.[0] as unknown as YouTubeChannelData | undefined) ?? null;
 }
 
 export function transformChannelData(

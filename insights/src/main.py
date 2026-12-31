@@ -60,6 +60,22 @@ def get_views_per_subscriber(video_data: dict) -> float:
     return 0.0
 
 
+def get_uncapped_views_per_subscriber(video_data: dict) -> float:
+    """Get viewsPerSubscriber as it was before remove_outliers() capped it.
+
+    Use this to rank videos. The cap covers all content types together, so in a strong type many videos
+    share the same capped value and the best ones can no longer be told apart.
+    """
+    uncapped = video_data.get("video", {}).get("calculated", {}).get("uncappedViewsPerSubscriber")
+    return float(uncapped) if uncapped is not None else get_views_per_subscriber(video_data)
+
+
+def has_known_engagement(video_data: dict) -> bool:
+    """Whether engagementRate is known. The scraper stores None when the channel hides the likes."""
+    calculated = video_data.get("video", {}).get("calculated", {})
+    return "engagementRate" not in calculated or calculated["engagementRate"] is not None
+
+
 def get_engagement_rate(video_data: dict) -> float:
     """Get engagementRate for a video."""
     calculated = video_data.get("video", {}).get("calculated", {})
@@ -124,7 +140,7 @@ def remove_outliers(
         for i, (v, vps) in enumerate(zip(filtered, vps_values, strict=True)):
             calculated = v.get("video", {}).get("calculated", {})
             if vps > cap:
-                capped_calculated = {**calculated, "viewsPerSubscriber": cap}
+                capped_calculated = {**calculated, "viewsPerSubscriber": cap, "uncappedViewsPerSubscriber": vps}
                 capped_video = {**v.get("video", {}), "calculated": capped_calculated}
                 filtered[i] = {**v, "video": capped_video}
     else:
@@ -146,18 +162,28 @@ def remove_outliers(
 MIN_VIDEOS_FOR_AGE_ADJUSTMENT = 10
 
 
-def _age_days(published_at, now: datetime) -> float | None:
-    """Days since publishing, or None when the date is missing or unreadable."""
-    if isinstance(published_at, str) and published_at:
+def _as_datetime(value) -> datetime | None:
+    """A Firestore timestamp or ISO string with a time zone, or None when it is missing or unreadable."""
+    if isinstance(value, str) and value:
         try:
-            published_at = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError:
             return None
-    if not isinstance(published_at, datetime):
+    if not isinstance(value, datetime):
         return None
-    if published_at.tzinfo is None:
-        published_at = published_at.replace(tzinfo=UTC)
-    return max((now - published_at).total_seconds() / 86400.0, 1.0)
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _age_days(video: dict, now: datetime) -> float | None:
+    """How many days a video had to collect the stored views, or None without a publish date.
+
+    The stored views stop at the last scrape or refresh, so the age has to stop there as well.
+    """
+    published_at = _as_datetime(video.get("publishedAt"))
+    if published_at is None:
+        return None
+    counted_at = _as_datetime(video.get("statsRefreshedAt")) or _as_datetime(video.get("scrapedAt")) or now
+    return max((counted_at - published_at).total_seconds() / 86400.0, 1.0)
 
 
 def age_adjusted_scores(videos: list, metric_fn: Callable) -> list[float] | None:
@@ -165,13 +191,14 @@ def age_adjusted_scores(videos: list, metric_fn: Callable) -> list[float] | None
 
     Views keep accumulating, so a raw views-per-subscriber split mostly picks old videos. This fits
     log(1 + metric) against log(age in days) across the group and returns each video's residual: how far
-    above or below a typical video of its age it is. Returns None when ages are missing or the group is
+    above or below a typical video of its age it is. The age is taken when the views were counted. Views
+    counted in the first days still say little about a video, whatever the fit. Returns None when ages are missing or the group is
     too small to fit, so callers can fall back to the raw metric.
     """
     if len(videos) < MIN_VIDEOS_FOR_AGE_ADJUSTMENT:
         return None
     now = datetime.now(UTC)
-    ages = [_age_days(v.get("video", {}).get("publishedAt"), now) for v in videos]
+    ages = [_age_days(v.get("video", {}), now) for v in videos]
     if any(age is None for age in ages):
         return None
     log_age = np.log(np.array(ages, dtype=float))
@@ -255,7 +282,10 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
     """
     timestamp = datetime.now(UTC).isoformat()
 
-    all_videos, top_videos, threshold = split_top_performers(videos, adjust_for_age=True)
+    all_videos, top_videos, threshold = split_top_performers(
+        videos, metric_fn=get_uncapped_views_per_subscriber, adjust_for_age=True
+    )
+    age_scores = age_adjusted_scores(all_videos, get_uncapped_views_per_subscriber)
     vps_values = [get_views_per_subscriber(v) for v in all_videos]
     avg_vps = float(np.mean(vps_values)) if vps_values else 0
 
@@ -270,7 +300,7 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
             "totalVideos": len(all_videos),
             "top10Count": len(top_videos),
             "top10Threshold": round(threshold, 2),
-            "top10Selection": "age-adjusted" if age_adjusted_scores(all_videos, get_views_per_subscriber) else "raw",
+            "top10Selection": "age-adjusted" if age_scores is not None else "raw",
             "avgViewsPerSubscriber": round(avg_vps, 2),
         },
     }
@@ -321,7 +351,7 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
             "features": compute_feature_profile(all_desc, top_desc, all_desc_w, top_desc_w),
         }
 
-    profile["timing"] = compute_timing_profile(all_videos, get_views_per_subscriber)
+    profile["timing"] = compute_timing_profile(all_videos, get_views_per_subscriber, age_scores)
 
     if all_thumb and len(all_thumb) >= 30:
         profile["featureCorrelations"] = {
@@ -330,9 +360,13 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
         if all_title and len(all_title) >= 30:
             profile["featureCorrelations"]["title"] = compute_feature_correlations(all_title, top_title)
 
-    _, eng_top_videos, eng_threshold = split_top_performers(videos, metric_fn=get_engagement_rate)
+    rated_videos, eng_top_videos, eng_threshold = split_top_performers(
+        [v for v in videos if has_known_engagement(v)], metric_fn=get_engagement_rate
+    )
 
     if eng_top_videos:
+        rated_thumb = [v["thumbnail_analysis"] for v in rated_videos if v.get("thumbnail_analysis")]
+        rated_title = [v["title_analysis"] for v in rated_videos if v.get("title_analysis")]
         eng_top_thumb = [v["thumbnail_analysis"] for v in eng_top_videos if v.get("thumbnail_analysis")]
         eng_top_title = [v["title_analysis"] for v in eng_top_videos if v.get("title_analysis")]
 
@@ -342,15 +376,15 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
             "top10Count": len(eng_top_videos),
         }
 
-        if all_thumb and eng_top_thumb:
+        if eng_top_thumb:
             engagement_profile["thumbnail"] = {
-                "sampleSize": {"all": len(all_thumb), "top10": len(eng_top_thumb)},
-                "features": compute_feature_profile(all_thumb, eng_top_thumb),
+                "sampleSize": {"all": len(rated_thumb), "top10": len(eng_top_thumb)},
+                "features": compute_feature_profile(rated_thumb, eng_top_thumb),
             }
-        if all_title and eng_top_title:
+        if eng_top_title:
             engagement_profile["title"] = {
-                "sampleSize": {"all": len(all_title), "top10": len(eng_top_title)},
-                "features": compute_feature_profile(all_title, eng_top_title),
+                "sampleSize": {"all": len(rated_title), "top10": len(eng_top_title)},
+                "features": compute_feature_profile(rated_title, eng_top_title),
             }
 
         profile["engagementProfile"] = engagement_profile
@@ -499,8 +533,11 @@ def main():
             for ct, vids in sorted(groups.items(), key=lambda x: -len(x[1]))
         ],
     }
+    if args.type in ["all", "profiles"]:
+        summary["profiles"] = sorted(generated_profiles)
     if not dry_run:
-        save_insights("summary", summary)
+        # Merged, so a gaps run keeps the list of profiles.
+        save_insights("summary", summary, merge=True)
         print("\n    Saved summary to Firestore: insights/summary")
     save_to_file("summary", summary)
 

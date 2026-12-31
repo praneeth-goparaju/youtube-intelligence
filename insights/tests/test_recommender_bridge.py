@@ -126,10 +126,11 @@ class TestBuildTitleInsights:
             "recipe": _make_profile(
                 title_features={
                     "structure": {
-                        "pattern": {
+                        "patternType": {
                             "all": {"question": 0.2, "howto": 0.3, "list": 0.5},
                             "top10": {"question": 0.5, "howto": 0.3, "list": 0.2},
                             "confidence": "high",
+                            "significantValues": ["list", "question"],
                         },
                     },
                 }
@@ -137,12 +138,18 @@ class TestBuildTitleInsights:
         }
         result = _build_title_insights(profiles, "2026-03-04T00:00:00Z", 100)
 
-        patterns = result["winningPatterns"]
-        assert patterns
-        for p in patterns:
-            assert "pattern" in p
-            assert "avgViews" in p
-            assert "sampleSize" in p
+        # "list" also differs, but top videos use it less often.
+        assert result["winningPatterns"] == [{"pattern": "question", "lift": 2.5, "sampleSize": 20, "examples": []}]
+
+    def test_patterns_of_a_small_type_are_left_out(self):
+        pattern_stats = {
+            "all": {"question": 0.2},
+            "top10": {"question": 1.0},
+            "confidence": "low",
+            "significantValues": ["question"],
+        }
+        profiles = {"recipe": _make_profile(title_features={"structure": {"patternType": pattern_stats}})}
+        assert "winningPatterns" not in _build_title_insights(profiles, "2026-03-04T00:00:00Z", 100)
 
     def test_optimal_length(self):
         profiles = {
@@ -232,7 +239,7 @@ class TestBuildTimingInsights:
         # Saturday should have higher multiplier
         sat = next(d for d in days if d["day"] == "Saturday")
         mon = next(d for d in days if d["day"] == "Monday")
-        assert sat["multiplier"] > mon["multiplier"]
+        assert (sat["multiplier"], mon["multiplier"]) == (1.33, 0.67)
 
     def test_optimal_selection(self):
         profiles = {
@@ -246,6 +253,10 @@ class TestBuildTimingInsights:
                         {"hour": 18, "avgViewsPerSubscriber": 3.0, "videoCount": 30},
                         {"hour": 10, "avgViewsPerSubscriber": 1.0, "videoCount": 30},
                     ],
+                    "bestSlots": [
+                        {"day": "Saturday", "hour": 18, "avgViewsPerSubscriber": 4.0, "videoCount": 25},
+                        {"day": "Monday", "hour": 10, "avgViewsPerSubscriber": 1.0, "videoCount": 25},
+                    ],
                 }
             ),
         }
@@ -254,7 +265,7 @@ class TestBuildTimingInsights:
         optimal = result["bestTimes"]["optimal"]
         assert optimal["day"] == "Saturday"
         assert optimal["hourIST"] == 18
-        assert optimal["multiplier"] > 1.0
+        assert optimal["multiplier"] == 1.6
 
     def test_hour_labels(self):
         profiles = {
@@ -319,7 +330,7 @@ class TestBuildContentGapInsights:
         assert "saturatedTopics" in result
         assert "contentGaps" not in result
 
-    def test_avg_views_mapping(self):
+    def test_views_per_subscriber_keep_their_name(self):
         content_gaps = {
             "contentGaps": {
                 "highOpportunity": [
@@ -335,7 +346,8 @@ class TestBuildContentGapInsights:
         }
 
         result = _build_content_gap_insights(content_gaps, "2026-03-04T00:00:00Z")
-        assert result["highOpportunity"][0]["avgViews"] == 3.0
+        assert result["highOpportunity"][0]["avgViewsPerSubscriber"] == 3.0
+        assert "avgViews" not in result["highOpportunity"][0]
 
     def test_saturated_topic_competition(self):
         content_gaps = {

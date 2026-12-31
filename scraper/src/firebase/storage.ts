@@ -25,22 +25,39 @@ async function uploadBuffer(buffer: Buffer, storagePath: string): Promise<string
   return storagePath;
 }
 
+/** Download an image, or return null when it does not exist. */
+async function downloadImageIfExists(url: string): Promise<Buffer | null> {
+  try {
+    return await downloadImage(url);
+  } catch (error) {
+    if ((error as { response?: { status?: number } }).response?.status === 404) return null;
+    throw error;
+  }
+}
+
+/**
+ * Store a video's thumbnail. Not every video has the large sizes, so the normal size is the second choice.
+ * Returns null when YouTube has neither.
+ */
 export async function downloadAndUploadThumbnail(
   videoId: string,
   channelId: string
-): Promise<string> {
-  const thumbnailUrl = `https://img.youtube.com/vi/${videoId}/${config.scraper.thumbnailQuality}.jpg`;
+): Promise<string | null> {
   const storagePath = `thumbnails/${channelId}/${videoId}.jpg`;
 
-  return retry(
-    async () => {
-      const buffer = await downloadImage(thumbnailUrl);
-      await uploadBuffer(buffer, storagePath);
-      return storagePath;
-    },
-    config.scraper.maxRetries,
-    config.scraper.retryDelayMs
-  );
+  for (const quality of new Set([config.scraper.thumbnailQuality, 'mqdefault'])) {
+    const stored = await retry(
+      async () => {
+        const buffer = await downloadImageIfExists(`https://img.youtube.com/vi/${videoId}/${quality}.jpg`);
+        if (buffer) await uploadBuffer(buffer, storagePath);
+        return buffer !== null;
+      },
+      config.scraper.maxRetries,
+      config.scraper.retryDelayMs
+    );
+    if (stored) return storagePath;
+  }
+  return null;
 }
 
 export async function downloadAndUploadChannelThumbnail(

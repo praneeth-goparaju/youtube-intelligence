@@ -10,12 +10,15 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from google.genai import errors
+
 from ..analyzers.local_text_features import deep_merge, extract_local_features
 from ..config import config, logger
 from ..firebase_client import (
     get_all_channels_unfiltered,
-    get_channel_video_texts,
     get_unimported_batch_job,
+    get_video_texts,
+    record_analysis_failure,
     save_analysis,
     update_batch_job,
 )
@@ -69,8 +72,12 @@ def import_batch_results(
         job_record = get_unimported_batch_job(analysis_type)
         if not job_record:
             print(f"No completed batch job found to import for {analysis_type}")
-            return {"error": "No importable job found"}
+            return {"nothingToDo": True}
         job_id = job_record["id"]
+
+    if job_record.get("analysisType", analysis_type) != analysis_type:
+        print(f"Batch job {job_record['jobName']} is for {job_record['analysisType']}, not for {analysis_type}")
+        return {"error": f"Job is for {job_record['analysisType']}"}
 
     batch_job_name = job_record["jobName"]
     request_count = job_record.get("requestCount", "?")
@@ -81,13 +88,19 @@ def import_batch_results(
     )
     print(f"  Expected results: {request_count}")
 
-    job = get_batch_job_status(batch_job_name)
+    try:
+        job = get_batch_job_status(batch_job_name)
+    except errors.ClientError as error:
+        return _give_up_if_gone(job_id, error)
 
     if _state_str(job.state) != "JOB_STATE_SUCCEEDED":
         print(f"  Job state is {job.state}, cannot import results")
         return {"error": f"Job not in succeeded state: {job.state}"}
 
-    output_path = _download_results(job, job_record, analysis_type)
+    try:
+        output_path = _download_results(job, job_record, analysis_type)
+    except errors.ClientError as error:
+        return _give_up_if_gone(job_id, error)
     if not output_path:
         return {"error": "Could not download results"}
 
@@ -98,23 +111,36 @@ def import_batch_results(
 
     stats = _process_result_file(output_path, analysis_type, valid_channel_ids)
 
+    unusable_videos = stats.pop("unusableVideos")
+    final_reason = None
     if isinstance(request_count, int) and stats["total"] != request_count and not stats["aborted"]:
         stats["aborted"] = True
         stats["abortReason"] = f"Expected {request_count} results, received {stats['total']}"
+        if (job_record.get("importStats") or {}).get("abortReason") == stats["abortReason"]:
+            final_reason = stats["abortReason"]
+    elif stats["total"] and stats["invalidKeys"] == stats["total"]:
+        final_reason = "None of the results belongs to a known channel"
 
     if stats.get("aborted"):
         print(f"\n  IMPORT ABORTED: {stats.get('abortReason', 'Unknown reason')}")
 
-    complete = not stats["aborted"] and not stats["retryableFailures"]
+    complete = not stats["aborted"] and not stats["retryableFailures"] and not final_reason
+    if complete or final_reason:
+        for channel_id, video_id in unusable_videos:
+            record_analysis_failure(channel_id, video_id, analysis_type)
     update_batch_job(
         job_id,
         {
             "importedAt": datetime.now(UTC).replace(tzinfo=None).isoformat() if complete else None,
             "importStats": stats,
+            **({"importFailed": final_reason} if final_reason else {}),
         },
     )
+    if final_reason:
+        stats["error"] = final_reason
+        _print_given_up(final_reason)
 
-    print("\n  Import complete:" if complete else "\n  Import incomplete; retry this job to finish:")
+    print("\n  Import complete:" if complete else "\n  Import incomplete:")
     print(f"    Total results:       {stats['total']}")
     print(f"    Successful imports:  {stats['imported']}")
     print(f"    Failed imports:      {stats['failed']}")
@@ -125,6 +151,24 @@ def import_batch_results(
         print(f"    Local features:      {stats['localFeaturesMerged']} merged (title_description)")
 
     return stats
+
+
+def _give_up_if_gone(job_id: str, error: errors.ClientError) -> dict[str, Any]:
+    """Close a job whose results Gemini no longer has, so that its videos can be prepared again.
+
+    The Files API answers 403 as well as 404 for a file that has expired. Every other error is passed on.
+    """
+    if error.code not in (403, 404):
+        raise error
+    reason = f"Gemini no longer has the results ({error.code})"
+    update_batch_job(job_id, {"importFailed": reason})
+    _print_given_up(reason)
+    return {"error": reason}
+
+
+def _print_given_up(reason: str) -> None:
+    print(f"\n  THE JOB CANNOT BE IMPORTED: {reason}")
+    print("  The next run prepares its missing videos again. To try this job once more, name it with --job-name.")
 
 
 def _download_results(job, job_record: dict[str, Any], analysis_type: str) -> str | None:
@@ -197,11 +241,13 @@ def _process_result_file(
         "invalidKeys": 0,
         "localFeaturesMerged": 0,
         "aborted": False,
+        "unusableVideos": [],
     }
 
     with open(file_path) as f:
         lines = [line for line in f if line.strip()]
     total_lines = len(lines)
+    videos_by_channel = _videos_by_channel(lines, analysis_type) if analysis_type == "title_description" else {}
 
     current_channel = None
     video_text_cache: dict[str, dict[str, str]] = {}
@@ -228,7 +274,7 @@ def _process_result_file(
                 ch_id = key[:24]
                 current_channel = ch_id
                 if analysis_type == "title_description" and ch_id != cached_channel:
-                    video_text_cache = get_channel_video_texts(ch_id)
+                    video_text_cache = get_video_texts(ch_id, videos_by_channel.get(ch_id, []))
                     cached_channel = ch_id
 
             merged_local = _import_single_result(result, analysis_type, valid_channel_ids, video_text_cache)
@@ -240,6 +286,8 @@ def _process_result_file(
             stats["failed"] += 1
             if e.invalid_key:
                 stats["invalidKeys"] += 1
+            else:
+                stats["unusableVideos"].append(_parse_result_key(key, analysis_type))
         except Exception as e:
             logger.error(f"Import error on line {line_num}: {e}")
             stats["failed"] += 1
@@ -264,6 +312,22 @@ def _process_result_file(
             )
 
     return stats
+
+
+def _videos_by_channel(lines: list[str], analysis_type: str) -> dict[str, list[str]]:
+    """List the videos in a result file per channel, to read only their texts."""
+    videos: dict[str, list[str]] = {}
+    for line in lines:
+        try:
+            result = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        channel_id, video_id = _parse_result_key(
+            result.get("key", "") if isinstance(result, dict) else "", analysis_type
+        )
+        if channel_id:
+            videos.setdefault(channel_id, []).append(video_id)
+    return videos
 
 
 def _import_single_result(

@@ -12,8 +12,18 @@ import numpy as np
 
 MIN_VIDEOS_FOR_TOPIC = 3
 MIN_VIDEOS_FOR_KEYWORD = 2
+MIN_VIDEOS_FOR_FORMAT = 5
 SATURATION_THRESHOLD = 0.1
 KEYWORD_OPPORTUNITY_THRESHOLD = 0.1
+
+
+def _video_keywords(keywords: dict[str, Any]) -> set[str]:
+    """Every keyword of one video once, although the main keyword is often repeated in the secondary ones."""
+    secondary = keywords.get("secondaryKeywords") or []
+    if isinstance(secondary, str):
+        secondary = secondary.split(",")
+    found = [keywords.get("primaryKeyword"), *secondary]
+    return {keyword.strip().casefold() for keyword in found if isinstance(keyword, str) and keyword.strip()}
 
 
 class GapAnalyzer:
@@ -31,7 +41,11 @@ class GapAnalyzer:
         self.get_vps = get_vps
 
     def find_content_gaps(self) -> dict[str, Any]:
-        """Find underserved content areas with high potential."""
+        """Find underserved content areas with high potential.
+
+        An opportunity has to do better than the average video. Otherwise a topic would count as one only
+        because few videos cover it, or because the dataset has few topics.
+        """
         topic_performance = defaultdict(list)
 
         for video in self.videos:
@@ -80,8 +94,10 @@ class GapAnalyzer:
             if opp["videoCount"] > total_videos * SATURATION_THRESHOLD and opp["avgViewsPerSubscriber"] < avg_all * 0.8
         ]
 
+        better_than_average = [opp for opp in opportunities if opp["avgViewsPerSubscriber"] > round(avg_all, 2)]
+
         return {
-            "highOpportunity": opportunities[:20],
+            "highOpportunity": better_than_average[:20],
             "saturatedTopics": saturated[:10],
             "totalTopics": len(opportunities),
             "avgViewsPerSubscriber": round(avg_all, 2),
@@ -99,18 +115,8 @@ class GapAnalyzer:
             if vps <= 0:
                 continue
 
-            primary = keywords.get("primaryKeyword", "")
-            if primary:
-                keyword_performance[primary.lower()].append(vps)
-
-            secondary = keywords.get("secondaryKeywords", "")
-            if isinstance(secondary, str):
-                secondary_list = [kw.strip() for kw in secondary.split(",") if kw.strip()]
-            else:
-                secondary_list = secondary or []
-            for kw in secondary_list:
-                if kw:
-                    keyword_performance[kw.lower()].append(vps)
+            for keyword in _video_keywords(keywords):
+                keyword_performance[keyword].append(vps)
 
         opportunities = []
         total_videos = len(self.videos)
@@ -177,7 +183,7 @@ class GapAnalyzer:
         total_videos = len(self.videos)
 
         for format_name, vps_list in format_performance.items():
-            if not vps_list:
+            if len(vps_list) < MIN_VIDEOS_FOR_FORMAT:
                 continue
 
             fmt_avg = float(np.mean(vps_list))

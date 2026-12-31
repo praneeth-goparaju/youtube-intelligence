@@ -1,6 +1,8 @@
 import type {
   ContentType,
   Insights,
+  InsightTopic,
+  WinningPattern,
   TagRecommendations,
   PostingRecommendation,
   PerformancePrediction,
@@ -19,8 +21,8 @@ import {
   PRODUCTION_TOOLKIT_TEMPLATES,
 } from './templates';
 import {
-  isRecord, isStringArray, isTitles, isThumbnail, isPosting, isPrediction,
-  isProduction, isOptimalTiming, parseSection,
+  isRecord, isStringArray, isTitles, isThumbnail, isPrediction,
+  isProduction, isOptimalTiming, parseSection, withoutNulls,
 } from './response-validation';
 
 export const MAX_TOPIC_LENGTH = 200;
@@ -57,8 +59,8 @@ export function sanitizeInput(input: string | undefined, maxLength: number): str
   if (!input) return '';
 
   let sanitized = input
-    .replace(/[\x00-\x1F\x7F]/g, '')
     .replace(/\s+/g, ' ')
+    .replace(/[\x00-\x1F\x7F]/g, '')
     .trim();
 
   if (sanitized.length > maxLength) {
@@ -79,6 +81,25 @@ export function escapeForPrompt(input: string): string {
     .replace(/\n{3,}/g, '\n\n')
     .replace(/[<>]/g, '')
     .slice(0, 500);
+}
+
+/** The part of a topic that names the subject: "biryani" for "cooking/biryani". */
+function subjectOf(topic: InsightTopic): string {
+  return topic.subNiche || topic.niche || topic.topic.split('/').pop() || topic.topic;
+}
+
+function words(text: string): string {
+  return ` ${text.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean).join(' ')} `;
+}
+
+/** Whether the requested video is about a topic from the insights. Compares whole words. */
+function isAbout(request: string, topic: InsightTopic): boolean {
+  const subject = words(subjectOf(topic));
+  return subject.trim() !== '' && words(request).includes(subject);
+}
+
+function describePattern({ pattern, lift }: WinningPattern): string {
+  return lift === undefined ? pattern : `${pattern} (${lift.toFixed(1)}x as common in top videos)`;
 }
 
 export function buildContext(insights: Insights): string {
@@ -107,7 +128,7 @@ export function buildContext(insights: Insights): string {
   if (insights.titles?.winningPatterns) {
     parts.push('\nWINNING TITLE PATTERNS:');
     for (const pattern of insights.titles.winningPatterns.slice(0, 3)) {
-      parts.push(`  - ${pattern.pattern}`);
+      parts.push(`  - ${describePattern(pattern)}`);
       if (pattern.examples.length > 0) {
         parts.push(`    Example: "${pattern.examples[0]}"`);
       }
@@ -117,12 +138,17 @@ export function buildContext(insights: Insights): string {
   if (isOptimalTiming(insights.timing?.bestTimes?.optimal)) {
     const optimal = insights.timing.bestTimes.optimal;
     parts.push(`\nOPTIMAL POSTING: ${optimal.day} at ${optimal.hourIST}:00 IST (${optimal.multiplier.toFixed(1)}x performance)`);
+  } else {
+    const day = insights.timing?.bestTimes?.byDayOfWeek?.[0];
+    const hour = insights.timing?.bestTimes?.byHourIST?.[0];
+    if (day) parts.push(`\nBEST POSTING DAY: ${day.day} (${day.multiplier.toFixed(1)}x performance)`);
+    if (hour) parts.push(`BEST POSTING HOUR: ${hour.hour}:00 IST (${hour.multiplier.toFixed(1)}x performance, measured separately from the day)`);
   }
 
   if (insights.contentGaps?.highOpportunity) {
     parts.push('\nHIGH OPPORTUNITY TOPICS:');
     for (const gap of insights.contentGaps.highOpportunity.slice(0, 3)) {
-      parts.push(`  - ${gap.topic} (opportunity score: ${gap.opportunityScore.toFixed(0)})`);
+      parts.push(`  - ${gap.topic} (opportunity score: ${gap.opportunityScore.toFixed(0)} of 100)`);
     }
   }
 
@@ -239,7 +265,7 @@ Return a JSON object matching EXACTLY this structure:
   "prediction": {
     "expectedViewRange": { "low": 5000, "medium": 25000, "high": 100000 },
     "confidence": "low" | "medium" | "high",
-    "positiveFactors": ["Specific factor with data backing, e.g. 'Topic has 2.3x opportunity score'"],
+    "positiveFactors": ["Specific factor with data backing, e.g. 'Topic has an opportunity score of 85 of 100'"],
     "riskFactors": ["Specific risk, e.g. 'High competition — 50+ existing videos on this topic'"]
   },
   "production": {
@@ -294,16 +320,15 @@ Respond ONLY with valid JSON. No markdown, no explanation, no wrapping.`;
 /**
  * Validate and complete tag recommendations, filling missing fields with defaults.
  */
-export function validateTags(tags: unknown, type: ContentType): TagRecommendations {
+export function validateTags(tags: unknown, type: ContentType, replaced: string[] = []): TagRecommendations {
   const defaults = DEFAULT_TAGS[type];
-  if (tags !== undefined && !isRecord(tags)) throw new Error('Invalid tags in AI response');
-  const values = tags || {};
+  const values = parseSection(tags, {}, isRecord, 'tags', replaced);
   return selectTags({
-    primary: parseSection(values.primary, defaults.primary || [], isStringArray, 'primary tags'),
-    secondary: parseSection(values.secondary, defaults.secondary || [], isStringArray, 'secondary tags'),
-    telugu: parseSection(values.telugu, defaults.telugu || [], isStringArray, 'Telugu tags'),
-    longtail: parseSection(values.longtail, defaults.longtail || [], isStringArray, 'longtail tags'),
-    brand: parseSection(values.brand, [], isStringArray, 'brand tags'),
+    primary: parseSection(values.primary, defaults.primary || [], isStringArray, 'primary tags', replaced),
+    secondary: parseSection(values.secondary, defaults.secondary || [], isStringArray, 'secondary tags', replaced),
+    telugu: parseSection(values.telugu, defaults.telugu || [], isStringArray, 'Telugu tags', replaced),
+    longtail: parseSection(values.longtail, defaults.longtail || [], isStringArray, 'longtail tags', replaced),
+    brand: parseSection(values.brand, [], isStringArray, 'brand tags', replaced),
   });
 }
 
@@ -338,18 +363,31 @@ function selectTags(groups: TagGroups): TagRecommendations {
  * Get posting recommendation from insights or defaults.
  */
 export function getPostingRecommendation(insights: Insights): PostingRecommendation {
-  if (isOptimalTiming(insights.timing?.bestTimes?.optimal)) {
-    const optimal = insights.timing.bestTimes.optimal;
-    const byDay = insights.timing.bestTimes.byDayOfWeek || [];
+  const times = insights.timing?.bestTimes;
+  const byDay = times?.byDayOfWeek || [];
+  const alternatives = (bestDay: string, hour: number): string[] => byDay
+    .filter((d) => d.day !== bestDay)
+    .slice(0, 2)
+    .map((d) => `${d.day} ${hour}:00 IST`);
 
+  if (isOptimalTiming(times?.optimal)) {
+    const { day, hourIST, multiplier, videoCount } = times.optimal;
     return {
-      bestDay: optimal.day,
-      bestTime: `${optimal.hourIST}:00 IST`,
-      alternativeTimes: byDay
-        .filter((d) => d.day !== optimal.day)
-        .slice(0, 2)
-        .map((d) => `${d.day} ${optimal.hourIST}:00 IST`),
-      reasoning: `Based on analysis of ${insights.timing?.basedOnVideos} videos, ${optimal.day} at ${optimal.hourIST}:00 IST has ${optimal.multiplier.toFixed(1)}x average performance`,
+      bestDay: day,
+      bestTime: `${hourIST}:00 IST`,
+      alternativeTimes: alternatives(day, hourIST),
+      reasoning: `${videoCount} videos published on ${day} at ${hourIST}:00 IST did ${multiplier.toFixed(1)}x as well as the average video`,
+    };
+  }
+
+  const day = byDay[0];
+  const hour = times?.byHourIST?.[0];
+  if (day && hour) {
+    return {
+      bestDay: day.day,
+      bestTime: `${hour.hour}:00 IST`,
+      alternativeTimes: alternatives(day.day, hour.hour),
+      reasoning: `Videos published on ${day.day} did ${day.multiplier.toFixed(1)}x as well as the average video, and videos published at ${hour.hour}:00 IST did ${hour.multiplier.toFixed(1)}x. The two were measured separately, because too few videos were published at any one day and time`,
     };
   }
 
@@ -370,13 +408,8 @@ export function generatePrediction(
     challenge: { low: 15000, medium: 75000, high: 300000 },
   };
 
-  const isSaturated = insights.contentGaps?.saturatedTopics?.some(
-    (t) => topic.toLowerCase().includes(t.topic.toLowerCase())
-  );
-
-  const isHighOpportunity = insights.contentGaps?.highOpportunity?.some(
-    (t) => topic.toLowerCase().includes(t.topic.toLowerCase())
-  );
+  const isSaturated = insights.contentGaps?.saturatedTopics?.some((known) => isAbout(topic, known));
+  const isHighOpportunity = insights.contentGaps?.highOpportunity?.some((known) => isAbout(topic, known));
 
   const positiveFactors: string[] = [];
   const riskFactors: string[] = [];
@@ -412,16 +445,18 @@ export function generateTitlesFromTemplates(
   const modifier = angle || POWER_WORDS.english[0];
   const teluguWord = POWER_WORDS.telugu[0];
 
-  const fillTemplate = (template: string): string => {
-    return template
-      .replace('{dish}', topic)
-      .replace('{dish_telugu}', `${topic} (తెలుగు)`)
-      .replace('{topic}', topic)
-      .replace('{topic_telugu}', `${topic} తెలుగు`)
-      .replace('{modifier}', modifier)
-      .replace('{location}', topic)
-      .replace('{number}', '10');
+  const values: Record<string, string> = {
+    dish: topic,
+    dish_telugu: `${topic} (తెలుగు)`,
+    topic,
+    topic_telugu: `${topic} తెలుగు`,
+    modifier,
+    location: topic,
+    number: '10',
   };
+  // One pass with a function: text from the user may contain "$&" or "{topic}" and must stay as it is.
+  const fillTemplate = (template: string): string =>
+    template.replace(/\{(\w+)\}/g, (placeholder, name: string) => values[name] ?? placeholder);
 
   const primary = fillTemplate(templates[0]);
   const alternatives = templates.slice(1, 3).map((t) => ({
@@ -506,28 +541,28 @@ export function buildIdeasContext(insights: Insights): string {
   if (insights.contentGaps?.highOpportunity) {
     parts.push('HIGH OPPORTUNITY TOPICS:');
     for (const gap of insights.contentGaps.highOpportunity.slice(0, 20)) {
-      parts.push(`  - ${gap.topic} (opportunity: ${gap.opportunityScore.toFixed(0)}, avg views: ${gap.avgViews}, videos: ${gap.videoCount})`);
+      parts.push(`  - ${gap.topic} (opportunity: ${gap.opportunityScore.toFixed(0)} of 100, ${gap.avgViewsPerSubscriber.toFixed(1)} views per subscriber, videos: ${gap.videoCount})`);
     }
   }
 
   if (insights.contentGaps?.keywordGaps?.highValueKeywords) {
     parts.push('\nHIGH VALUE KEYWORDS:');
     for (const kw of insights.contentGaps.keywordGaps.highValueKeywords.slice(0, 15)) {
-      parts.push(`  - "${kw.keyword}" (${kw.viewsMultiplier.toFixed(1)}x views, used ${kw.usageCount} times, ${kw.usageRate.toFixed(1)}% usage)`);
+      parts.push(`  - "${kw.keyword}" (${kw.viewsMultiplier.toFixed(1)}x the average views per subscriber, used ${kw.usageCount} times, ${kw.usageRate.toFixed(1)}% usage)`);
     }
   }
 
   if (insights.contentGaps?.formatGaps?.formatPerformance) {
     parts.push('\nFORMAT PERFORMANCE:');
     for (const fmt of insights.contentGaps.formatGaps.formatPerformance.slice(0, 10)) {
-      parts.push(`  - ${fmt.format}: ${fmt.viewsMultiplier.toFixed(1)}x views (${fmt.count} videos, ${fmt.usagePercent.toFixed(1)}% of content)`);
+      parts.push(`  - ${fmt.format}: ${fmt.viewsMultiplier.toFixed(1)}x the average views per subscriber (${fmt.count} videos, ${fmt.usagePercent.toFixed(1)}% of content)`);
     }
   }
 
   if (insights.contentGaps?.formatGaps?.recommendedFormats) {
     parts.push('\nRECOMMENDED FORMATS:');
     for (const fmt of insights.contentGaps.formatGaps.recommendedFormats.slice(0, 5)) {
-      parts.push(`  - ${fmt.format} (${fmt.viewsMultiplier.toFixed(1)}x views)`);
+      parts.push(`  - ${fmt.format} (${fmt.viewsMultiplier.toFixed(1)}x the average views per subscriber)`);
     }
   }
 
@@ -541,7 +576,7 @@ export function buildIdeasContext(insights: Insights): string {
   if (insights.titles?.winningPatterns) {
     parts.push('\nWINNING TITLE PATTERNS:');
     for (const pattern of insights.titles.winningPatterns.slice(0, 5)) {
-      parts.push(`  - ${pattern.pattern} (avg views: ${pattern.avgViews})`);
+      parts.push(`  - ${describePattern(pattern)}`);
     }
   }
 
@@ -598,11 +633,10 @@ export function generateIdeasFromTemplates(
     : 'Underserved topic with high viewer demand';
 
   for (const gap of gaps.slice(0, 5)) {
-
     ideas.push({
-      topic: gap.topic,
+      topic: subjectOf(gap),
       angle,
-      whyItWorks: `Opportunity score of ${gap.opportunityScore.toFixed(0)} with only ${gap.videoCount} existing videos and ${gap.avgViews} avg views.`,
+      whyItWorks: `Opportunity score of ${gap.opportunityScore.toFixed(0)} out of 100: only ${gap.videoCount} existing videos, with ${gap.avgViewsPerSubscriber.toFixed(1)} views per subscriber on average.`,
       opportunityScore: gap.opportunityScore,
       suggestedType,
       keywords: topKeywords.slice(0, 3),
@@ -613,9 +647,9 @@ export function generateIdeasFromTemplates(
     for (const kw of keywords.slice(0, 5 - ideas.length)) {
       ideas.push({
         topic: kw.keyword,
-        angle: `High-value keyword with ${kw.viewsMultiplier.toFixed(1)}x view multiplier`,
-        whyItWorks: `Keyword "${kw.keyword}" drives ${kw.viewsMultiplier.toFixed(1)}x more views but is only used in ${kw.usageRate.toFixed(0)}% of videos.`,
-        opportunityScore: Math.min(100, kw.viewsMultiplier * 20),
+        angle: `Keyword of videos with ${kw.viewsMultiplier.toFixed(1)}x the average views per subscriber`,
+        whyItWorks: `Videos with the keyword "${kw.keyword}" have ${kw.viewsMultiplier.toFixed(1)}x the average views per subscriber, but only ${kw.usageRate.toFixed(0)}% of videos use it.`,
+        opportunityScore: Math.min(100, Math.round(kw.viewsMultiplier * 20)),
         suggestedType: type || 'recipe',
         keywords: [kw.keyword, ...topKeywords.filter((k) => k !== kw.keyword).slice(0, 2)],
       });
@@ -626,36 +660,42 @@ export function generateIdeasFromTemplates(
 }
 
 /**
- * Validate and fill missing fields from an AI-parsed response using template defaults.
+ * Validate an AI-parsed response section by section. A missing or unusable section comes from the
+ * templates, so one wrong field does not discard the rest. Throws when no section is usable.
  */
 export function validateAndFillResponse(
-  parsed: unknown,
+  response: unknown,
   topic: string,
   type: ContentType,
   insights: Insights,
   insightsVersion: string | null,
   modelUsed: string
 ): RecommendationResponse {
+  const parsed = withoutNulls(response);
   if (!isRecord(parsed)) throw new Error('AI response must be a JSON object');
   const parsedTags = parsed.tags;
-  const hasContent = ['titles', 'thumbnail', 'prediction', 'production'].some((field) => parsed[field] !== undefined) ||
+  const hasContent = isTitles(parsed.titles) || isThumbnail(parsed.thumbnail) || isPrediction(parsed.prediction) ||
+    isProduction(parsed.production) ||
     (isRecord(parsedTags) && ['primary', 'secondary', 'telugu', 'longtail', 'brand'].some((field) =>
       isStringArray(parsedTags[field]) && parsedTags[field].length > 0));
   if (!hasContent) throw new Error('AI response contains no recommendation content');
   const template = generateFromTemplates(topic, type, undefined, 'Telugu audience', insights, insightsVersion);
 
+  const replaced: string[] = [];
+
   return {
-    titles: parseSection(parsed.titles, template.titles, isTitles, 'titles'),
-    thumbnail: parseSection(parsed.thumbnail, template.thumbnail, isThumbnail, 'thumbnail'),
-    tags: validateTags(parsed.tags, type),
-    posting: parseSection(parsed.posting, template.posting, isPosting, 'posting'),
-    prediction: parseSection(parsed.prediction, template.prediction, isPrediction, 'prediction'),
-    production: parseSection(parsed.production, template.production, isProduction, 'production'),
+    titles: parseSection(parsed.titles, template.titles, isTitles, 'titles', replaced),
+    thumbnail: parseSection(parsed.thumbnail, template.thumbnail, isThumbnail, 'thumbnail', replaced),
+    posting: template.posting,
+    prediction: parseSection(parsed.prediction, template.prediction, isPrediction, 'prediction', replaced),
+    production: parseSection(parsed.production, template.production, isProduction, 'production', replaced),
+    tags: validateTags(parsed.tags, type, replaced),
     metadata: {
       generatedAt: new Date().toISOString(),
       modelUsed,
       insightsVersion,
       fallbackUsed: false,
+      ...(replaced.length > 0 && { templateSections: replaced }),
     },
   };
 }

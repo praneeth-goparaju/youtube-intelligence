@@ -8,22 +8,7 @@ import {
   getThumbnailCount,
 } from '../firebase/firestore.js';
 import { ScrapeProgress, ProgressStatus, ProgressPhase } from '../types/index.js';
-import { getQuotaUsed, setQuotaUsed } from '../youtube/client.js';
-
-/**
- * Get today's date in Pacific Time (YouTube quota resets at midnight PT)
- */
-function getPacificDate(): string {
-  const now = new Date();
-  const ptOptions: Intl.DateTimeFormatOptions = {
-    timeZone: 'America/Los_Angeles',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  };
-  const ptDate = new Intl.DateTimeFormat('en-CA', ptOptions).format(now);
-  return ptDate;
-}
+import { getPacificDate, getQuotaUsed, setQuotaUsed } from '../youtube/client.js';
 
 /**
  * Load saved quota usage if from the same day (quota resets daily at midnight Pacific)
@@ -202,14 +187,14 @@ export async function updateProgressForUpdate(
   channelId: string,
   newVideosCount: number,
   newTotalVideos: number,
-  lastCompletedPlaylistVideoId: string | null
+  playlistIds: string[]
 ): Promise<void> {
   const progress = await getProgress(channelId);
   if (!progress) return;
 
   progress.videosProcessed = await getVideoCount(channelId);
   progress.thumbnailsDownloaded = await getThumbnailCount(channelId);
-  progress.lastCompletedPlaylistVideoId = lastCompletedPlaylistVideoId;
+  setPlaylistMarker(progress, playlistIds);
   progress.lastUpdateAt = Timestamp.now();
   progress.lastUpdateNewVideos = newVideosCount;
   progress.lastProcessedAt = Timestamp.now();
@@ -221,12 +206,20 @@ export async function updateProgressForUpdate(
   await saveProgress(progress);
 }
 
-export async function completeProgress(channelId: string, lastCompletedPlaylistVideoId: string | null): Promise<void> {
+/**
+ * Remember where the next update can stop. Several videos, because the newest one may be deleted.
+ */
+function setPlaylistMarker(progress: ScrapeProgress, playlistIds: string[]): void {
+  progress.lastCompletedPlaylistVideoId = playlistIds[0] ?? null;
+  progress.recentPlaylistVideoIds = playlistIds.slice(0, 50);
+}
+
+export async function completeProgress(channelId: string, playlistIds: string[]): Promise<void> {
   const progress = await getProgress(channelId);
   if (!progress) return;
   progress.videosProcessed = await getVideoCount(channelId);
   progress.thumbnailsDownloaded = await getThumbnailCount(channelId);
-  progress.lastCompletedPlaylistVideoId = lastCompletedPlaylistVideoId;
+  setPlaylistMarker(progress, playlistIds);
   progress.lastPlaylistPageToken = null;
   progress.status = 'completed';
   progress.completedAt = Timestamp.now();

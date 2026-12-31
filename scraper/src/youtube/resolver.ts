@@ -1,21 +1,11 @@
-import { getYoutubeClient, addQuotaUsage } from './client.js';
+import { callYoutube } from './client.js';
 import { ResolvedChannel } from '../types/index.js';
 import { logger } from '../utils/logger.js';
 import { parseChannelUrl } from './url-parser.js';
 
-// Type for YouTube API params with forHandle support (not in type definitions)
-interface ChannelListParams {
-  part: string[];
-  id?: string[];
-  forHandle?: string;
-  forUsername?: string;
-}
-
-interface SearchListParams {
-  part: string[];
-  q: string;
-  type: string[];
-  maxResults: number;
+async function findChannelId(filter: { forHandle: string } | { forUsername: string }): Promise<string | undefined> {
+  const { items } = await callYoutube(1, (youtube) => youtube.channels.list({ part: ['id'], ...filter }));
+  return items?.[0]?.id ?? undefined;
 }
 
 export async function resolveChannelUrl(url: string): Promise<ResolvedChannel> {
@@ -25,116 +15,26 @@ export async function resolveChannelUrl(url: string): Promise<ResolvedChannel> {
     throw new Error(`Unable to parse channel URL: ${url}`);
   }
 
-  const youtube = getYoutubeClient();
   const { identifier, type } = parsed;
 
   if (type === 'channelId') {
-    return {
-      channelId: identifier,
-      resolvedFrom: 'channelId',
-      quotaCost: 0,
-    };
+    return { channelId: identifier, resolvedFrom: type, quotaCost: 0 };
   }
 
-  // Handle - use forHandle parameter (1 quota unit)
-  if (type === 'handle') {
-    try {
-      const params: ChannelListParams = {
-        part: ['id'],
-        forHandle: identifier,
-      };
-      const response = await youtube.channels.list(params as any);
-      addQuotaUsage(1);
-
-      const channelId = response.data.items?.[0]?.id;
-      if (!channelId) {
-        throw new Error(`Channel not found for handle: @${identifier}`);
-      }
-
-      return {
-        channelId,
-        resolvedFrom: 'handle',
-        quotaCost: 1,
-      };
-    } catch (error) {
-      throw new Error(`Failed to resolve handle @${identifier}: ${(error as Error).message}`);
-    }
-  }
-
-  // User - use forUsername parameter (1 quota unit)
-  if (type === 'user') {
-    try {
-      const params: ChannelListParams = {
-        part: ['id'],
-        forUsername: identifier,
-      };
-      const response = await youtube.channels.list(params as any);
-      addQuotaUsage(1);
-
-      const channelId = response.data.items?.[0]?.id;
-      if (!channelId) {
-        throw new Error(`Channel not found for username: ${identifier}`);
-      }
-
-      return {
-        channelId,
-        resolvedFrom: 'user',
-        quotaCost: 1,
-      };
-    } catch (error) {
-      throw new Error(`Failed to resolve username ${identifier}: ${(error as Error).message}`);
-    }
-  }
+  const channelId = await findChannelId(type === 'user' ? { forUsername: identifier } : { forHandle: identifier });
 
   if (type === 'customUrl') {
-    logger.warn(`Custom URL /c/${identifier} - trying as handle first...`);
-
-    try {
-      const params: ChannelListParams = {
-        part: ['id'],
-        forHandle: identifier,
-      };
-      const response = await youtube.channels.list(params as any);
-      addQuotaUsage(1);
-
-      const channelId = response.data.items?.[0]?.id;
-      if (channelId) {
-        return {
-          channelId,
-          resolvedFrom: 'customUrl',
-          quotaCost: 1,
-        };
-      }
-    } catch (error) {
-      logger.warn(`Handle lookup for /c/${identifier} failed: ${(error as Error).message}`);
+    if (!channelId) {
+      // A search would return some channel with a similar name, and its videos would be stored as this one's.
+      throw new Error(
+        `YouTube cannot look up /c/${identifier}, and no channel has the handle @${identifier}. ` +
+        'Open the channel in a browser and enter its @handle or /channel/ address in channels.json'
+      );
     }
-
-    // Fall back to search (100 quota units - avoid if possible!)
-    logger.warn(`Handle lookup failed, using search API (100 units)...`);
-    try {
-      const searchParams: SearchListParams = {
-        part: ['snippet'],
-        q: identifier,
-        type: ['channel'],
-        maxResults: 1,
-      };
-      const searchResponse = await youtube.search.list(searchParams as any);
-      addQuotaUsage(100);
-
-      const channelId = searchResponse.data.items?.[0]?.snippet?.channelId;
-      if (!channelId) {
-        throw new Error(`Channel not found for custom URL: /c/${identifier}`);
-      }
-
-      return {
-        channelId,
-        resolvedFrom: 'customUrl',
-        quotaCost: 101, // 1 for handle attempt + 100 for search
-      };
-    } catch (error) {
-      throw new Error(`Failed to resolve custom URL /c/${identifier}: ${(error as Error).message}`);
-    }
+    logger.warn(`/c/${identifier} was looked up as @${identifier}. Check that the channel title below is the right one`);
+  } else if (!channelId) {
+    throw new Error(`Channel not found for ${type === 'handle' ? `handle: @${identifier}` : `username: ${identifier}`}`);
   }
 
-  throw new Error(`Unsupported URL type: ${type}`);
+  return { channelId, resolvedFrom: type, quotaCost: 1 };
 }

@@ -13,7 +13,7 @@ Each phase reads the previous phase's output from Firestore.
 
 ## Requirements
 
-- Node.js 20 and Python 3.11 (the pinned scipy does not support newer Pythons)
+- Node.js 24 and Python 3.11 (the pinned scipy does not support newer Pythons)
 - A [YouTube Data API v3 key](https://console.cloud.google.com/apis/credentials)
 - A [Firebase project](https://console.firebase.google.com/) with Firestore and Storage, and a service account
 - A [Gemini API key](https://aistudio.google.com/app/apikey)
@@ -34,6 +34,10 @@ cp config/channels.json.example config/channels.json  # channels to scrape
 
 `config/channels.json` lists each channel's `url`, `category` and `priority` (1 to 3). Its `settings` block controls `maxVideosPerChannel`, `includeShorts`, `includePrivate` and `skipShortThumbnails`.
 
+Use a channel's `@handle` or `/channel/` address. An old `/c/` address works only when the channel has the same name as its handle, because the API cannot look those up.
+
+The API does not say which videos are Shorts. The scraper asks for the channel's Shorts playlist, which YouTube keeps but does not document. Where that playlist is missing, only Shorts with a `#shorts` tag or a link to themselves are recognised, and the others are stored as normal videos.
+
 ## Running the pipeline
 
 These commands use real YouTube quota (10,000 units a day), Gemini credits and your Firestore. The scraper saves progress and resumes the next day when quota runs out.
@@ -45,6 +49,8 @@ cd ../insights && python -m src.main     # Phase 3; --dry-run skips Firestore wr
 cd ../functions && npm run recommend -- --topic "Hyderabadi Biryani" --type recipe   # Phase 4
 ```
 
+The analyzer leaves a video out after Gemini gave no usable answer for it three times; `--retry-failed` includes it again. It ends with exit code 1 when a batch failed or no video could be analyzed.
+
 The analyzer, insights and recommender list their options with `--help` (`npm run recommend -- --help` for the recommender). The scraper takes `--update`, `--refresh` and `--ignore-quota`.
 
 ## Deploying the API
@@ -55,10 +61,13 @@ The recommender runs as Firebase Functions (`recommend`, `ideas`, `generationsSa
 firebase functions:secrets:set GOOGLE_API_KEY      # Gemini key
 firebase functions:secrets:set RECOMMEND_API_KEY   # key clients send as "Authorization: Bearer <key>"
 echo 'ALLOWED_ORIGINS=https://your-app.example' > functions/.env
+echo 'ALLOWED_UIDS=<Firebase user ID>' >> functions/.env   # accounts that may use the callables, comma-separated
 cd functions && npm run deploy
 ```
 
-Requests without the bearer key are rejected, each key is limited to 100 requests an hour, `firestore.rules` lets only signed-in clients read channels, videos, analyses and insights, and `storage.rules` makes thumbnails public and read-only. For the local emulator (`npm run serve`), put both secrets in `functions/.secret.local`.
+Requests without the bearer key are rejected, each key is limited to 100 requests an hour, the callables work only for the accounts in `ALLOWED_UIDS`, `firestore.rules` lets only signed-in clients read channels, videos, analyses and insights, and `storage.rules` makes thumbnails public and read-only. For the local emulator (`npm run serve`), put both secrets in `functions/.secret.local`.
+
+When Gemini fails or does not answer in time, the API answers from built-in templates and sets `metadata.fallbackUsed`. When only a part of an answer is unusable, `metadata.templateSections` names the parts that come from the templates.
 
 ## Testing
 

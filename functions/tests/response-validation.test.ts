@@ -16,7 +16,7 @@ const insights: Insights = {
   thumbnails: { generatedAt: 'test', basedOnVideos: 10, topPerformingElements: {} },
   contentGaps: {
     generatedAt: 'test', saturatedTopics: [],
-    highOpportunity: [{ topic: 'Biryani', avgViews: 100, videoCount: 2, opportunityScore: 85 }],
+    highOpportunity: [{ topic: 'Biryani', avgViewsPerSubscriber: 1.8, videoCount: 2, opportunityScore: 85 }],
     keywordGaps: { highValueKeywords: [{ keyword: 'millet', avgViewsPerSubscriber: 2, viewsMultiplier: 3, usageCount: 2, usageRate: 2 }] },
   },
 };
@@ -82,7 +82,7 @@ test('AI tags are deduplicated and bounded as complete tags', () => {
   expect(tags.characterCount).toBeLessThanOrEqual(500);
 });
 
-test.each([{}, { day: 'Monday' }, { day: 'Monday', hourIST: 25, multiplier: 2 }])('sparse timing uses defaults without disabling AI: %j', async (optimal) => {
+test.each([{}, { day: 'Monday' }, { day: 'Monday', hourIST: 12, multiplier: 2 }, { day: 'Monday', hourIST: 25, multiplier: 2, videoCount: 30 }])('sparse timing uses defaults without disabling AI: %j', async (optimal) => {
   const sparse: Insights = JSON.parse(JSON.stringify({ timing: { generatedAt: 'test', basedOnVideos: 1, bestTimes: { optimal } } }));
   expect(buildContext(sparse)).not.toContain('OPTIMAL POSTING');
   expect(getPostingRecommendation(sparse)).toEqual(getPostingRecommendation({}));

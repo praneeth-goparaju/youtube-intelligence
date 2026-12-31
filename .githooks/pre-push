@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs the same checks as CI before every push. Skip once with: git push --no-verify
+exec .venv/bin/python scripts/verify.py

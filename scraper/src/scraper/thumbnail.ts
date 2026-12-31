@@ -6,6 +6,8 @@ import { logger } from '../utils/logger.js';
 export interface ThumbnailResult {
   videoId: string;
   success: boolean;
+  /** YouTube has no thumbnail for this video, so another try is of no use. */
+  unavailable?: boolean;
   storagePath?: string;
   error?: string;
 }
@@ -27,11 +29,12 @@ export async function processThumbnailBatch(
 
       try {
         const storagePath = await downloadAndUploadThumbnail(videoId, channelId);
-        results.push({
-          videoId,
-          success: true,
-          storagePath,
-        });
+        if (storagePath === null) {
+          results.push({ videoId, success: false, unavailable: true });
+          logger.warn(`YouTube has no thumbnail for ${videoId}`);
+        } else {
+          results.push({ videoId, success: true, storagePath });
+        }
       } catch (error) {
         results.push({
           videoId,

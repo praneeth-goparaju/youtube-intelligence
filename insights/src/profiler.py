@@ -26,6 +26,8 @@ MAX_CATEGORICAL_VALUES = 20
 
 MIN_VIDEOS_PER_TYPE = 30
 
+MIN_VIDEOS_FOR_TIMING = 5
+
 # Max bytes for a Firestore field name (limit is 1500 for full path)
 _MAX_KEY_BYTES = 200
 
@@ -150,62 +152,60 @@ def compute_feature_profile(
     return profile
 
 
-def compute_timing_profile(videos: list[dict], get_vps) -> dict[str, Any]:
+def compute_timing_profile(videos: list[dict], get_vps, age_scores: list[float] | None = None) -> dict[str, Any]:
     """
     Compute posting time patterns for a group of videos.
 
     Args:
         videos: List of video data dicts.
         get_vps: Function to extract viewsPerSubscriber from a video dict.
+        age_scores: Optional score per video from age_adjusted_scores(): the logarithm of its result
+            divided by that of a typical video of the same age.
 
     Returns:
-        Dict with bestDays and bestHours sorted by performance.
+        Dict with bestDays, bestHours and bestSlots (day and hour together), best first. "performance" is
+        the result compared with a typical video of this group, where 1.0 is typical. It is what to
+        compare: avgViewsPerSubscriber is higher for older videos whatever the day was.
     """
-    day_views = defaultdict(list)
-    hour_views = defaultdict(list)
-
-    for video_data in videos:
-        video = video_data["video"]
+    measured = []
+    for i, video_data in enumerate(videos):
         vps = get_vps(video_data)
-        calculated = video.get("calculated", {})
+        if vps > 0:
+            calculated = video_data["video"].get("calculated", {})
+            score = age_scores[i] if age_scores is not None else None
+            measured.append((calculated.get("publishDayOfWeek") or None, calculated.get("publishHourIST"), vps, score))
 
-        day = calculated.get("publishDayOfWeek")
-        hour = calculated.get("publishHourIST")
+    average = float(np.mean([vps for _, _, vps, _ in measured])) if measured else 0.0
 
-        if day and vps > 0:
-            day_views[day].append(vps)
-        if hour is not None and vps > 0:
-            hour_views[hour].append(vps)
-
-    best_days = []
-    for day, vps_list in day_views.items():
-        if len(vps_list) < 5:
-            continue
-        best_days.append(
-            {
-                "day": day,
-                "avgViewsPerSubscriber": round(float(np.mean(vps_list)), 2),
-                "videoCount": len(vps_list),
-            }
-        )
-    best_days.sort(key=lambda x: x["avgViewsPerSubscriber"], reverse=True)
-
-    best_hours = []
-    for hour, vps_list in hour_views.items():
-        if len(vps_list) < 5:
-            continue
-        best_hours.append(
-            {
-                "hour": hour,
-                "avgViewsPerSubscriber": round(float(np.mean(vps_list)), 2),
-                "videoCount": len(vps_list),
-            }
-        )
-    best_hours.sort(key=lambda x: x["avgViewsPerSubscriber"], reverse=True)
+    def _summarize(group_key) -> list[dict]:
+        groups = defaultdict(list)
+        for day, hour, vps, score in measured:
+            key = group_key(day, hour)
+            if None not in key.values():
+                groups[tuple(key.items())].append((vps, score))
+        entries = []
+        for key, results in groups.items():
+            if len(results) < MIN_VIDEOS_FOR_TIMING:
+                continue
+            mean_vps = float(np.mean([vps for vps, _ in results]))
+            if age_scores is not None:
+                performance = math.exp(float(np.mean([score for _, score in results])))
+            else:
+                performance = mean_vps / average
+            entries.append(
+                {
+                    **dict(key),
+                    "avgViewsPerSubscriber": round(mean_vps, 2),
+                    "performance": round(performance, 3),
+                    "videoCount": len(results),
+                }
+            )
+        return sorted(entries, key=lambda entry: entry["performance"], reverse=True)
 
     return {
-        "bestDays": best_days,
-        "bestHours": best_hours,
+        "bestDays": _summarize(lambda day, hour: {"day": day}),
+        "bestHours": _summarize(lambda day, hour: {"hour": hour}),
+        "bestSlots": _summarize(lambda day, hour: {"day": day, "hour": hour}),
     }
 
 
@@ -414,21 +414,26 @@ def _categorical_stats(all_vals: list[str], top_vals: list[str]) -> dict | None:
 
     all_total = len(all_vals)
     top_total = len(top_vals)
+    all_counter = Counter(all_vals)
+    top_counter = Counter(top_vals)
 
-    all_dist = {_safe_key(k): round(v / all_total, 3) for k, v in Counter(all_vals).items() if k}
-    top_dist = (
-        {_safe_key(k): round(v / top_total, 3) for k, v in Counter(top_vals).items() if k} if top_total > 0 else {}
-    )
+    all_dist = {_safe_key(k): round(v / all_total, 3) for k, v in all_counter.items() if k}
+    top_dist = {_safe_key(k): round(v / top_total, 3) for k, v in top_counter.items() if k} if top_total > 0 else {}
 
     return {
         "all": all_dist,
         "top10": top_dist,
         "confidence": compute_confidence(top_total),
+        "significantValues": sorted(
+            _safe_key(k)
+            for k, v in all_counter.items()
+            if k and _differs_from_rest(v - top_counter[k], all_total, top_counter[k], top_total)
+        ),
     }
 
 
 def _list_stats(all_vals: list[list], top_vals: list[list]) -> dict:
-    """List feature: average length + item frequency for string items."""
+    """List feature: average length + the share of videos that have each string item."""
     all_avg_len = float(np.mean([len(v) for v in all_vals])) if all_vals else 0
     top_avg_len = float(np.mean([len(v) for v in top_vals])) if top_vals else 0
 
@@ -438,26 +443,32 @@ def _list_stats(all_vals: list[list], top_vals: list[list]) -> dict:
         "confidence": compute_confidence(len(top_vals)),
     }
 
-    all_items = [item for sublist in all_vals for item in sublist if isinstance(item, str)]
+    all_counter = _count_videos_per_item(all_vals)
 
-    if all_items:
-        top_items = [item for sublist in top_vals for item in sublist if isinstance(item, str)]
+    if all_counter:
         all_total = len(all_vals)
         top_total = len(top_vals)
-        all_counter = Counter(all_items)
-        top_counter = Counter(top_items)
+        top_counter = _count_videos_per_item(top_vals)
 
         items = {}
         for item, count in all_counter.most_common(15):
             if not item:
                 continue  # Skip empty strings — invalid as Firestore keys
+            top_count = top_counter[item]
             items[_safe_key(item)] = {
                 "all": round(count / all_total, 3),
-                "top10": round(top_counter.get(item, 0) / top_total, 3) if top_total > 0 else 0,
+                "top10": round(top_count / top_total, 3) if top_total > 0 else 0,
+                "videoCount": count,
+                "significant": _differs_from_rest(count - top_count, all_total, top_count, top_total),
             }
         result["topItems"] = items
 
     return result
+
+
+def _count_videos_per_item(lists: list[list]) -> Counter:
+    """In how many videos each string item appears. A word used twice in one title counts once."""
+    return Counter(item for items in lists for item in dict.fromkeys(items) if isinstance(item, str))
 
 
 def _get_nested(d: dict, path: str) -> Any:

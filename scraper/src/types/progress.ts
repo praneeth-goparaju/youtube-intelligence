@@ -18,6 +18,8 @@ export interface ScrapeProgress {
   lastProcessedVideoId: string | null;
   lastPlaylistPageToken: string | null;
   lastCompletedPlaylistVideoId?: string | null;
+  /** The newest videos of the last completed scan. An update reads new videos until it meets one of them. */
+  recentPlaylistVideoIds?: string[];
 
   quotaUsed?: number;
   quotaDate?: string;  // ISO date string (YYYY-MM-DD) in Pacific Time

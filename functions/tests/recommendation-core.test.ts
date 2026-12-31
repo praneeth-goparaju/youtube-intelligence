@@ -47,7 +47,7 @@ const fullInsights: Insights = {
       ],
     },
     winningPatterns: [
-      { pattern: 'Question + Answer', avgViews: 50000, sampleSize: 20, examples: ['How to make perfect biryani?'] },
+      { pattern: 'question', lift: 1.7, sampleSize: 20, examples: ['How to make perfect biryani?'] },
     ],
   },
   timing: {
@@ -55,23 +55,23 @@ const fullInsights: Insights = {
     basedOnVideos: 500,
     bestTimes: {
       byDayOfWeek: [
-        { day: 'Saturday', avgViews: 60000, multiplier: 1.5 },
-        { day: 'Sunday', avgViews: 55000, multiplier: 1.3 },
-        { day: 'Friday', avgViews: 50000, multiplier: 1.1 },
+        { day: 'Saturday', avgViewsPerSubscriber: 1.8, multiplier: 1.5, videoCount: 60 },
+        { day: 'Sunday', avgViewsPerSubscriber: 1.6, multiplier: 1.3, videoCount: 50 },
+        { day: 'Friday', avgViewsPerSubscriber: 1.4, multiplier: 1.1, videoCount: 70 },
       ],
-      byHourIST: [{ hour: 18, avgViews: 60000, multiplier: 1.5 }],
-      optimal: { day: 'Saturday', hourIST: 18, multiplier: 1.5 },
+      byHourIST: [{ hour: 18, avgViewsPerSubscriber: 1.8, multiplier: 1.5, videoCount: 80 }],
+      optimal: { day: 'Saturday', hourIST: 18, multiplier: 1.5, videoCount: 25 },
     },
   },
   contentGaps: {
     generatedAt: '2024-01-01',
     highOpportunity: [
-      { topic: 'Millet Recipes', avgViews: 80000, videoCount: 5, opportunityScore: 85 },
-      { topic: 'Street Food Tours', avgViews: 60000, videoCount: 8, opportunityScore: 72 },
+      { topic: 'cooking/Millet Recipes', niche: 'cooking', subNiche: 'Millet Recipes', avgViewsPerSubscriber: 2.4, videoCount: 5, opportunityScore: 85 },
+      { topic: 'travel/Street Food Tours', niche: 'travel', subNiche: 'Street Food Tours', avgViewsPerSubscriber: 1.9, videoCount: 8, opportunityScore: 72 },
     ],
     saturatedTopics: [
-      { topic: 'Biryani', competition: 'high' },
-      { topic: 'Chicken Curry', competition: 'high' },
+      { topic: 'cooking/Biryani', niche: 'cooking', subNiche: 'Biryani', competition: 'high' },
+      { topic: 'cooking/Chicken Curry', niche: 'cooking', subNiche: 'Chicken Curry', competition: 'high' },
     ],
     keywordGaps: {
       highValueKeywords: [
@@ -285,7 +285,7 @@ describe('buildContext', () => {
     expect(ctx).toContain('TOP POWER WORDS');
     expect(ctx).toContain('SECRET');
     expect(ctx).toContain('WINNING TITLE PATTERNS');
-    expect(ctx).toContain('Question + Answer');
+    expect(ctx).toContain('question');
     expect(ctx).toContain('OPTIMAL POSTING');
     expect(ctx).toContain('Saturday');
     expect(ctx).toContain('HIGH OPPORTUNITY TOPICS');
@@ -396,7 +396,7 @@ describe('generateIdeasFromTemplates', () => {
     const sparseInsights: Insights = {
       contentGaps: {
         generatedAt: '2024-01-01',
-        highOpportunity: [{ topic: 'Only One', avgViews: 100, videoCount: 1, opportunityScore: 90 }],
+        highOpportunity: [{ topic: 'Only One', avgViewsPerSubscriber: 1.2, videoCount: 1, opportunityScore: 90 }],
         saturatedTopics: [],
         keywordGaps: {
           highValueKeywords: [

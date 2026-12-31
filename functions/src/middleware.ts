@@ -141,25 +141,37 @@ export function withHttpGuards(
   };
 }
 
+/** Parse a comma-separated list of account IDs. */
+export function parseAllowedUids(uids: string): string[] {
+  return uids.split(',').map((uid) => uid.trim()).filter((uid) => uid.length > 0);
+}
+
 /**
- * Enforce authentication and rate limiting for a callable function.
+ * Enforce access and rate limits for a callable function.
  *
- * The callable equivalent of withHttpGuards: callers must be signed in, and
- * each authenticated UID is rate limited via the same distributed limiter.
- * Throws HttpsError('unauthenticated') or HttpsError('resource-exhausted') on
- * failure; returns the authenticated UID on success.
+ * The callable equivalent of withHttpGuards. Being signed in is not enough: where a project lets anybody
+ * sign up, every new account could spend Gemini credits. So the account must be on the list, and an
+ * empty list refuses everybody. Each account has a limit, and all accounts together have one.
+ * Throws HttpsError on failure; returns the authenticated UID on success.
  */
 export async function requireCallableAuth(
   request: CallableRequest<unknown>,
-  rateLimit: RateLimitConfig
+  allowedUids: string[],
+  limits: { perUser: RateLimitConfig; total: RateLimitConfig }
 ): Promise<string> {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Authentication required. Please sign in to use this service.');
   }
 
   const uid = request.auth.uid;
-  const result = await checkRateLimit(uid, rateLimit.max, rateLimit.windowMs);
-  if (!result.allowed) {
+  if (!allowedUids.includes(uid)) {
+    console.warn(`Refused a callable request: account ${uid} is not in ALLOWED_UIDS`);
+    throw new HttpsError('permission-denied', 'This account may not use this service.');
+  }
+
+  const { perUser, total } = limits;
+  if (!(await checkRateLimit(uid, perUser.max, perUser.windowMs)).allowed ||
+      !(await checkRateLimit('callables:total', total.max, total.windowMs)).allowed) {
     throw new HttpsError('resource-exhausted', 'Rate limit exceeded. Please try again later.');
   }
 

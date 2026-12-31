@@ -1,7 +1,7 @@
 import type {
   ContentType, TitleSuggestion, TitleRecommendations, ThumbnailRecommendation,
-  TextElement, PostingRecommendation, PerformancePrediction, ProductionToolkit, VideoIdea,
-  TimingInsights,
+  TextElement, PerformancePrediction, ProductionToolkit, VideoIdea,
+  PostingSlot,
 } from './types';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -14,6 +14,15 @@ export function isContentType(value: unknown): value is ContentType {
 
 export function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+}
+
+/** Gemini often answers null for a field that does not apply. Drop those, so they count as left out. */
+export function withoutNulls(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutNulls);
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).filter(([, field]) => field !== null).map(([key, field]) => [key, withoutNulls(field)])
+  );
 }
 
 function hasStrings(value: Record<string, unknown>, ...keys: string[]): boolean {
@@ -69,10 +78,6 @@ export function isThumbnail(value: unknown): value is ThumbnailRecommendation {
       value.referenceExamples.every((item: unknown) => isRecord(item) && hasStrings(item, 'videoId', 'reason'))));
 }
 
-export function isPosting(value: unknown): value is PostingRecommendation {
-  return isRecord(value) && hasStrings(value, 'bestDay', 'bestTime', 'reasoning') && isStringArray(value.alternativeTimes);
-}
-
 export function isPrediction(value: unknown): value is PerformancePrediction {
   if (!isRecord(value) || !isRecord(value.expectedViewRange)) return false;
   const { low, medium, high } = value.expectedViewRange;
@@ -97,25 +102,35 @@ function isVideoIdea(value: unknown): value is VideoIdea {
     isContentType(value.suggestedType) && isStringArray(value.keywords);
 }
 
+/** Keep the usable ideas. Throws when there is none. */
 export function parseIdeas(value: unknown, type?: ContentType): VideoIdea[] {
-  if (!isRecord(value) || !Array.isArray(value.ideas) || value.ideas.length === 0 ||
-      !value.ideas.every(isVideoIdea) || (type && value.ideas.some((idea) => idea.suggestedType !== type))) {
-    throw new Error('Invalid ideas in AI response');
-  }
-  return value.ideas;
+  const ideas: unknown[] = isRecord(value) && Array.isArray(value.ideas) ? value.ideas : [];
+  const usable = ideas.filter(isVideoIdea).filter((idea) => !type || idea.suggestedType === type);
+  if (usable.length === 0) throw new Error('Invalid ideas in AI response');
+  if (usable.length < ideas.length) console.warn(`Dropped ${ideas.length - usable.length} unusable ideas from the AI response`);
+  return usable;
 }
 
-export function isOptimalTiming(value: unknown): value is TimingInsights['bestTimes']['optimal'] {
+/**
+ * True for a posting slot that was measured. Older insights multiplied the best day by the best hour,
+ * which nobody measured; those have no videoCount.
+ */
+export function isOptimalTiming(value: unknown): value is PostingSlot {
   return isRecord(value) && typeof value.day === 'string' &&
     ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].includes(value.day) &&
     typeof value.hourIST === 'number' && Number.isInteger(value.hourIST) && value.hourIST >= 0 && value.hourIST < 24 &&
-    isNonnegativeNumber(value.multiplier) && optionalString(value.description);
+    isNonnegativeNumber(value.multiplier) && isNonnegativeNumber(value.videoCount) && optionalString(value.description);
 }
 
-export function parseSection<T>(value: unknown, fallback: T, valid: (value: unknown) => value is T, name: string): T {
+/** Return the section, or the fallback when it is missing or unusable. The names of unusable ones go into replaced. */
+export function parseSection<T>(
+  value: unknown, fallback: T, valid: (value: unknown) => value is T, name: string, replaced: string[]
+): T {
   if (value === undefined) return fallback;
-  if (!valid(value)) throw new Error(`Invalid ${name} in AI response`);
-  return value;
+  if (valid(value)) return value;
+  console.warn(`Unusable ${name} in AI response, using the template instead`);
+  replaced.push(name);
+  return fallback;
 }
 
 export function cleanJsonResponse(text: string): string {

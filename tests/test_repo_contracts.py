@@ -56,6 +56,18 @@ def test_dependabot_stays_removed():
     assert not (ROOT / ".github/dependabot.yaml").exists()
 
 
+def test_workflow_actions_are_pinned_to_a_commit():
+    """A tag such as v1 can be moved to other code, which would then run with the repository's secrets."""
+    pinned = re.compile(r"uses: [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
+    loose = [
+        f"{path.name}: {line.strip()}"
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml"))
+        for line in path.read_text().splitlines()
+        if "uses:" in line and not pinned.search(line)
+    ]
+    assert not loose, f"Use the full commit and write the version behind it: {loose}"
+
+
 def _defined_cli_flags():
     flags = set()
     for path in ("analyzer/src/main.py", "insights/src/main.py"):

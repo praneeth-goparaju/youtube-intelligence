@@ -1,5 +1,7 @@
 """Firebase client for accessing Firestore and Storage."""
 
+from collections.abc import Iterator
+from itertools import islice
 from typing import Any
 
 import firebase_admin
@@ -10,6 +12,17 @@ from shared.constants import COLLECTION_BATCH_JOBS
 from shared.firebase_utils import get_firebase_credentials
 
 from .config import config
+
+MAX_ANALYSIS_ATTEMPTS = 3
+
+_ANALYSIS_INPUT_FIELDS = [
+    "title",
+    "description",
+    "isShort",
+    "thumbnailStoragePath",
+    "thumbnails",
+    "analysisFailures",
+]
 
 _app: firebase_admin.App | None = None
 _db: firestore.Client | None = None
@@ -72,75 +85,65 @@ def get_channel(channel_id: str) -> dict[str, Any] | None:
     return None
 
 
-def get_unanalyzed_videos(channel_id: str, analysis_type: str, limit: int = 100) -> list[dict[str, Any]]:
-    """Get videos that haven't been analyzed yet for a specific analysis type.
-
-    Note: For large channels, prefer get_unanalyzed_videos_paginated() which
-    uses Firestore cursors to avoid loading all videos into memory.
-    """
-    return get_unanalyzed_videos_paginated(channel_id, analysis_type, limit)
-
-
-def get_unanalyzed_videos_paginated(
+def iter_unanalyzed_videos(
     channel_id: str,
     analysis_type: str,
-    limit: int = 100,
-    page_size: int = 1000,
-) -> list[dict[str, Any]]:
-    """Get unanalyzed videos using paginated Firestore queries.
+    page_size: int = 300,
+    retry_failed: bool = False,
+) -> Iterator[dict[str, Any]]:
+    """Yield the videos of a channel that still need an analysis, reading each video only once.
 
-    Fetches videos in pages and uses batch get (db.get_all) to check
-    analysis status for each page, avoiding per-video round-trips.
+    Shorts are left out, and so are videos whose analysis failed MAX_ANALYSIS_ATTEMPTS times
+    (a thumbnail the safety filter always blocks, for example), unless retry_failed is set.
+    Keep the iterator to continue where the last batch ended.
 
     Args:
         channel_id: The channel ID to fetch videos for.
         analysis_type: The analysis type to check (thumbnail, title_description).
-        limit: Maximum number of unanalyzed videos to return.
         page_size: Number of videos to fetch per Firestore query page.
-
-    Returns:
-        List of unanalyzed video dicts with 'id' field.
+        retry_failed: Also yield videos that failed too often.
     """
     db = get_db()
     videos_ref = db.collection("channels").document(channel_id).collection("videos")
-
-    unanalyzed = []
     last_doc = None
 
-    while len(unanalyzed) < limit:
-        query = videos_ref.order_by("__name__").limit(page_size)
+    while True:
+        query = videos_ref.order_by("__name__").select(_ANALYSIS_INPUT_FIELDS).limit(page_size)
         if last_doc is not None:
             query = query.start_after(last_doc)
 
         docs = list(query.stream())
-        if not docs:
-            break
-
-        last_doc = docs[-1]
-
         candidates = {}
         for video_doc in docs:
-            video_data = video_doc.to_dict()
-            if not video_data.get("isShort", False):
-                candidates[video_doc.id] = video_data
+            video = video_doc.to_dict()
+            failures = (video.get("analysisFailures") or {}).get(analysis_type, 0)
+            if not video.get("isShort", False) and (retry_failed or failures < MAX_ANALYSIS_ATTEMPTS):
+                candidates[video_doc.id] = video
 
         if candidates:
             refs = [videos_ref.document(vid).collection("analysis").document(analysis_type) for vid in candidates]
-            analyzed_ids = set()
-            for doc_snapshot in db.get_all(refs, field_paths=[]):
-                if doc_snapshot.exists:
-                    analyzed_ids.add(doc_snapshot.reference.parent.parent.id)
-
-            for vid, video_data in candidates.items():
-                if len(unanalyzed) >= limit:
-                    break
-                if vid not in analyzed_ids:
-                    unanalyzed.append({"id": vid, **video_data})
+            for snapshot in db.get_all(refs, field_paths=[]):
+                if snapshot.exists:
+                    del candidates[snapshot.reference.parent.parent.id]
+            for video_id, video in candidates.items():
+                yield {"id": video_id, **video}
 
         if len(docs) < page_size:
-            break
+            return
+        last_doc = docs[-1]
 
-    return unanalyzed
+
+def get_unanalyzed_videos_paginated(
+    channel_id: str, analysis_type: str, limit: int = 100, page_size: int = 300, retry_failed: bool = False
+) -> list[dict[str, Any]]:
+    """Get at most `limit` videos of a channel that still need an analysis."""
+    return list(islice(iter_unanalyzed_videos(channel_id, analysis_type, page_size, retry_failed), limit))
+
+
+def record_analysis_failure(channel_id: str, video_id: str, analysis_type: str) -> None:
+    """Count an unusable answer on the video, so that it is left out after MAX_ANALYSIS_ATTEMPTS."""
+    video_ref = get_db().collection("channels").document(channel_id).collection("videos").document(video_id)
+    video_ref.set({"analysisFailures": {analysis_type: firestore.Increment(1)}}, merge=True)
 
 
 def get_video(channel_id: str, video_id: str) -> dict[str, Any] | None:
@@ -152,21 +155,21 @@ def get_video(channel_id: str, video_id: str) -> dict[str, Any] | None:
     return None
 
 
-def get_channel_video_texts(channel_id: str) -> dict[str, dict[str, str]]:
-    """Fetch title and description for all videos in a channel.
+def get_video_texts(channel_id: str, video_ids: list[str]) -> dict[str, dict[str, str]]:
+    """Fetch title and description for the given videos of a channel.
 
     Returns a dict keyed by video_id with {title, description} values.
     Used by batch import to avoid N+1 individual video fetches.
     """
     db = get_db()
-    docs = db.collection("channels").document(channel_id).collection("videos").stream()
+    videos_ref = db.collection("channels").document(channel_id).collection("videos")
     result = {}
-    for doc in docs:
-        data = doc.to_dict()
-        result[doc.id] = {
-            "title": data.get("title", ""),
-            "description": data.get("description", ""),
-        }
+    for start in range(0, len(video_ids), 300):
+        refs = [videos_ref.document(video_id) for video_id in video_ids[start : start + 300]]
+        for doc in db.get_all(refs, field_paths=["title", "description"]):
+            if doc.exists:
+                data = doc.to_dict()
+                result[doc.id] = {"title": data.get("title", ""), "description": data.get("description", "")}
     return result
 
 
@@ -261,9 +264,12 @@ def get_latest_batch_job(analysis_type: str, state: str | None = None) -> dict[s
 
 
 def get_unimported_batch_job(analysis_type: str) -> dict[str, Any] | None:
-    """Find the oldest succeeded job with unfinished result processing."""
+    """Find the oldest succeeded job with unfinished result processing.
+
+    A job with importFailed is left out: its results are gone, and its videos are prepared again.
+    """
     jobs = get_batch_jobs_by_state("JOB_STATE_SUCCEEDED", analysis_type)
-    return next((job for job in reversed(jobs) if not job.get("importedAt")), None)
+    return next((job for job in reversed(jobs) if not job.get("importedAt") and not job.get("importFailed")), None)
 
 
 def list_all_batch_jobs(limit: int = 20) -> list[dict[str, Any]]:
@@ -280,49 +286,3 @@ def update_batch_job(job_id: str, updates: dict[str, Any]) -> None:
     """Update specific fields on a batch job record."""
     db = get_db()
     db.collection(COLLECTION_BATCH_JOBS).document(job_id).update(updates)
-
-
-def get_all_channel_videos_for_batch(channel_id: str) -> list[dict[str, Any]]:
-    """Get all videos for a channel (used during batch prepare to check analysis status).
-
-    Returns minimal video data needed for batch preparation.
-    Excludes Shorts (isShort=true).
-    """
-    db = get_db()
-    docs = db.collection("channels").document(channel_id).collection("videos").stream()
-    videos = []
-    for doc in docs:
-        data = doc.to_dict()
-        if not data.get("isShort", False):
-            videos.append({"id": doc.id, **data})
-    return videos
-
-
-def get_analyzed_video_ids(channel_id: str, analysis_type: str, video_ids: list[str]) -> set:
-    """Get the set of video IDs that already have a given analysis type.
-
-    Uses Firestore batch get (db.get_all) to check all videos in a single
-    RPC call instead of one .get() per video.
-
-    Args:
-        channel_id: The channel to check.
-        analysis_type: The analysis type (thumbnail, title_description).
-        video_ids: List of video IDs to check.
-
-    Returns:
-        Set of video IDs that already have the analysis.
-    """
-    if not video_ids:
-        return set()
-
-    db = get_db()
-    videos_ref = db.collection("channels").document(channel_id).collection("videos")
-
-    refs = [videos_ref.document(vid).collection("analysis").document(analysis_type) for vid in video_ids]
-
-    analyzed = set()
-    for doc_snapshot in db.get_all(refs, field_paths=[]):
-        if doc_snapshot.exists:
-            analyzed.add(doc_snapshot.reference.parent.parent.id)
-
-    return analyzed

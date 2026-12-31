@@ -5,7 +5,8 @@
  * Usage: npx tsx src/cli.ts --topic "Biryani" --type recipe
  */
 
-import * as admin from 'firebase-admin';
+import { cert, getApps, initializeApp } from 'firebase-admin/app';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { GoogleGenAI } from '@google/genai';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -68,8 +69,8 @@ function loadEnv(): void {
 
 loadEnv();
 
-function initFirebase(): admin.firestore.Firestore {
-  if (!admin.apps.length) {
+function initFirebase(): Firestore {
+  if (getApps().length === 0) {
     const projectId = process.env.FIREBASE_PROJECT_ID;
     const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
     const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n');
@@ -77,10 +78,10 @@ function initFirebase(): admin.firestore.Firestore {
     if (!projectId || !clientEmail || !privateKey) {
       console.warn('Firebase credentials not found. Running without insights data.');
       console.warn('Set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY in .env');
-      admin.initializeApp({ projectId: projectId || 'offline-mode' });
+      initializeApp({ projectId: projectId || 'offline-mode' });
     } else {
-      admin.initializeApp({
-        credential: admin.credential.cert({
+      initializeApp({
+        credential: cert({
           projectId,
           clientEmail,
           privateKey,
@@ -88,7 +89,7 @@ function initFirebase(): admin.firestore.Firestore {
       });
     }
   }
-  return admin.firestore();
+  return getFirestore();
 }
 
 const db = initFirebase();
@@ -196,6 +197,7 @@ class CLIRecommendationEngine {
 
     recommendation.posting = getPostingRecommendation(this.insights);
     recommendation.metadata = {
+      ...recommendation.metadata,
       generatedAt: new Date().toISOString(),
       modelUsed: fallbackUsed ? 'template' : GEMINI_MODEL,
       insightsVersion: this.insightsVersion,
