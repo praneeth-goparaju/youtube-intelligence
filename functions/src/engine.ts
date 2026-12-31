@@ -116,7 +116,7 @@ export class RecommendationEngine {
       return validateAndFillResponse(parsed, topic, type, this.insights, this.insightsVersion, GEMINI_MODEL);
     } catch (error) {
       console.error('Failed to parse AI response:', error);
-      throw new Error('Invalid AI response format');
+      throw new Error(`Invalid AI response format: ${error instanceof Error ? error.message : error}`);
     }
   }
 }

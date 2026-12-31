@@ -146,15 +146,6 @@ def record_analysis_failure(channel_id: str, video_id: str, analysis_type: str) 
     video_ref.set({"analysisFailures": {analysis_type: firestore.Increment(1)}}, merge=True)
 
 
-def get_video(channel_id: str, video_id: str) -> dict[str, Any] | None:
-    """Fetch a single video document."""
-    db = get_db()
-    doc = db.collection("channels").document(channel_id).collection("videos").document(video_id).get()
-    if doc.exists:
-        return doc.to_dict()
-    return None
-
-
 def get_video_texts(channel_id: str, video_ids: list[str]) -> dict[str, dict[str, str]]:
     """Fetch title and description for the given videos of a channel.
 

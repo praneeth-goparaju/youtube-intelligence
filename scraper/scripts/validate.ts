@@ -1,25 +1,6 @@
-import { config as dotenvConfig } from 'dotenv';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
 import { google } from 'googleapis';
-import { initializeApp, cert, getApps } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-dotenvConfig({ path: resolve(__dirname, '../../.env') });
-
-const COLORS = {
-  reset: '\x1b[0m',
-  green: '\x1b[32m',
-  red: '\x1b[31m',
-  yellow: '\x1b[33m',
-  cyan: '\x1b[36m',
-};
-
-function log(message: string, color = COLORS.reset): void {
-  console.log(`${color}${message}${COLORS.reset}`);
-}
+import { COLORS, initFirebase, log } from './shared.js';
 
 function success(message: string): void {
   log(`[OK] ${message}`, COLORS.green);
@@ -84,18 +65,7 @@ async function validateFirebase(): Promise<boolean> {
   }
 
   try {
-    if (getApps().length === 0) {
-      initializeApp({
-        credential: cert({
-          projectId,
-          clientEmail,
-          privateKey,
-        }),
-        storageBucket,
-      });
-    }
-
-    const db = getFirestore();
+    const db = initFirebase();
     await db.collection('_validation').doc('test').set({ timestamp: new Date() });
     await db.collection('_validation').doc('test').delete();
     success('Firestore connection working');

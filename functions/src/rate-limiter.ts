@@ -1,5 +1,5 @@
-import { getFirestore } from 'firebase-admin/firestore';
 import { createHash } from 'crypto';
+import { getDb } from './firebase';
 
 const RATE_LIMIT_COLLECTION = 'rateLimits';
 
@@ -19,7 +19,7 @@ export async function checkRateLimit(
   maxRequests: number,
   windowMs: number
 ): Promise<{ allowed: boolean; remaining: number }> {
-  const db = getFirestore();
+  const db = getDb();
   const now = Date.now();
 
   const docId = createHash('sha256').update(key).digest('hex').slice(0, 64);

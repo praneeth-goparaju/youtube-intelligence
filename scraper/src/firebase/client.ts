@@ -48,14 +48,3 @@ export function getStorageInstance(): Storage {
 export function getBucket() {
   return getStorageInstance().bucket();
 }
-
-export async function testFirebaseConnection(): Promise<boolean> {
-  try {
-    const firestore = getDb();
-    await firestore.collection('_test').doc('connection').get();
-    return true;
-  } catch (error) {
-    console.error('Firebase connection test failed:', error);
-    return false;
-  }
-}
