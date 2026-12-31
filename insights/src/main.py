@@ -70,6 +70,12 @@ def get_uncapped_views_per_subscriber(video_data: dict) -> float:
     return float(uncapped) if uncapped is not None else get_views_per_subscriber(video_data)
 
 
+def has_known_engagement(video_data: dict) -> bool:
+    """Whether engagementRate is known. The scraper stores None when the channel hides the likes."""
+    calculated = video_data.get("video", {}).get("calculated", {})
+    return "engagementRate" not in calculated or calculated["engagementRate"] is not None
+
+
 def get_engagement_rate(video_data: dict) -> float:
     """Get engagementRate for a video."""
     calculated = video_data.get("video", {}).get("calculated", {})
@@ -354,9 +360,13 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
         if all_title and len(all_title) >= 30:
             profile["featureCorrelations"]["title"] = compute_feature_correlations(all_title, top_title)
 
-    _, eng_top_videos, eng_threshold = split_top_performers(videos, metric_fn=get_engagement_rate)
+    rated_videos, eng_top_videos, eng_threshold = split_top_performers(
+        [v for v in videos if has_known_engagement(v)], metric_fn=get_engagement_rate
+    )
 
     if eng_top_videos:
+        rated_thumb = [v["thumbnail_analysis"] for v in rated_videos if v.get("thumbnail_analysis")]
+        rated_title = [v["title_analysis"] for v in rated_videos if v.get("title_analysis")]
         eng_top_thumb = [v["thumbnail_analysis"] for v in eng_top_videos if v.get("thumbnail_analysis")]
         eng_top_title = [v["title_analysis"] for v in eng_top_videos if v.get("title_analysis")]
 
@@ -366,15 +376,15 @@ def generate_content_type_profile(content_type: str, videos: list) -> dict:
             "top10Count": len(eng_top_videos),
         }
 
-        if all_thumb and eng_top_thumb:
+        if eng_top_thumb:
             engagement_profile["thumbnail"] = {
-                "sampleSize": {"all": len(all_thumb), "top10": len(eng_top_thumb)},
-                "features": compute_feature_profile(all_thumb, eng_top_thumb),
+                "sampleSize": {"all": len(rated_thumb), "top10": len(eng_top_thumb)},
+                "features": compute_feature_profile(rated_thumb, eng_top_thumb),
             }
-        if all_title and eng_top_title:
+        if eng_top_title:
             engagement_profile["title"] = {
-                "sampleSize": {"all": len(all_title), "top10": len(eng_top_title)},
-                "features": compute_feature_profile(all_title, eng_top_title),
+                "sampleSize": {"all": len(rated_title), "top10": len(eng_top_title)},
+                "features": compute_feature_profile(rated_title, eng_top_title),
             }
 
         profile["engagementProfile"] = engagement_profile

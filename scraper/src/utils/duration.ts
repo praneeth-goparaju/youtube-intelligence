@@ -54,17 +54,18 @@ export function formatDuration(seconds: number): string {
 }
 
 /**
- * Infer Shorts from explicit metadata. The public API does not expose aspect
- * ratio, so a positive hashtag match remains an inference, not a certainty.
+ * Recognise Shorts by the channel's Shorts playlist, or else by explicit metadata. The public API does
+ * not expose aspect ratio, so a positive hashtag match remains an inference, not a certainty.
  */
 export function isShortVideoDetailed({
-  durationSeconds, title, description, publishedAt, videoId,
+  durationSeconds, title, description, publishedAt, videoId, inShortsPlaylist = false,
 }: {
   durationSeconds: number;
   title: string;
   description: string;
   publishedAt: Date;
   videoId: string;
+  inShortsPlaylist?: boolean;
 }): { isShort: boolean; confidence: 'high' | 'medium' | 'low'; reason: string } {
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
     return { isShort: false, confidence: 'low', reason: 'No usable duration' };
@@ -72,6 +73,10 @@ export function isShortVideoDetailed({
   const maximumDuration = publishedAt.getTime() < Date.parse('2024-10-15T00:00:00Z') ? 60 : 180;
   if (durationSeconds > maximumDuration) {
     return { isShort: false, confidence: 'high', reason: `Duration exceeds ${maximumDuration} seconds` };
+  }
+
+  if (inShortsPlaylist) {
+    return { isShort: true, confidence: 'high', reason: 'In the Shorts playlist of the channel' };
   }
 
   const hasHashtag = /#shorts?\b/i.test(title) || /#shorts?\b/i.test(description);

@@ -43,6 +43,11 @@ export function containsEmoji(text: string): boolean {
   return emojiRegex.test(text);
 }
 
+/** Remove API keys from a text before it is shown or stored. */
+export function hideApiKeys(text: string): string {
+  return text.replace(/([?&]key=)[^&\s"']+/g, '$1[hidden]').replace(/AIza[\w-]{30,}/g, '[hidden]');
+}
+
 /**
  * Retry a function with exponential backoff
  */

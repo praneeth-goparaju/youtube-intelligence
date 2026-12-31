@@ -3,6 +3,7 @@ import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
+import { hideApiKeys } from '../src/utils/helpers.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 dotenvConfig({ path: resolve(__dirname, '../../.env') });
@@ -43,7 +44,7 @@ async function checkStatus() {
     for (const p of failed) {
       console.log(`\n  Channel: ${p.channelTitle || p.channelId}`);
       console.log(`  URL:     ${p.sourceUrl}`);
-      console.log(`  Error:   ${p.errorMessage}`);
+      console.log(`  Error:   ${hideApiKeys(String(p.errorMessage))}`);
       console.log(`  Retries: ${p.retryCount}/3`);
       console.log(`  Videos:  ${p.videosProcessed}/${p.totalVideos} processed`);
     }

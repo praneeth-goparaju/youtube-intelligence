@@ -3,6 +3,7 @@ import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { hideApiKeys } from '../src/utils/helpers.js';
 import * as readline from 'readline';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -83,7 +84,7 @@ async function main(): Promise<void> {
     log('', COLORS.reset);
     for (const entry of unresolved) {
       const sourceUrl = entry.data.sourceUrl || entry.data.channelTitle || '(unknown)';
-      const error = entry.data.errorMessage || '(no error)';
+      const error = hideApiKeys(entry.data.errorMessage || '(no error)');
       log(`  ${entry.id}`, COLORS.yellow);
       log(`    URL: ${sourceUrl}`, COLORS.reset);
       log(`    Error: ${error}`, COLORS.reset);
@@ -114,7 +115,7 @@ async function main(): Promise<void> {
       for (const entry of chunk) {
         const now = Timestamp.now();
         const sourceUrl = entry.data.sourceUrl || entry.data.channelTitle || '';
-        const errorMessage = entry.data.errorMessage || 'Unknown error (migrated from scrape_progress)';
+        const errorMessage = hideApiKeys(entry.data.errorMessage || 'Unknown error (migrated from scrape_progress)');
         const retryCount = entry.data.retryCount || 0;
         const firstSeenAt = entry.data.startedAt || now;
         const lastAttemptAt = entry.data.lastProcessedAt || now;

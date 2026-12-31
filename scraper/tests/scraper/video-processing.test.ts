@@ -49,6 +49,32 @@ describe('transformAndFilterVideos', () => {
     expect(result.map((v) => v.videoId)).toEqual(['longvideo01']);
   });
 
+  it('drops a Short without a hashtag when it is in the Shorts playlist', () => {
+    const data = [makeVideoData({ id: 'quickdosa01', duration: 'PT40S', title: 'Quick dosa' }), makeVideoData({ id: 'trailer0001', duration: 'PT40S' })];
+    expect(transformAndFilterVideos(data, 'UC123', 1000, false, new Set(['quickdosa01'])).map((v) => v.videoId)).toEqual(['trailer0001']);
+    expect(transformAndFilterVideos(data, 'UC123', 1000, true, new Set(['quickdosa01'])).map((v) => v.isShort)).toEqual([true, false]);
+  });
+
+  it('keeps a long video even when the Shorts playlist lists it', () => {
+    expect(transformAndFilterVideos([makeVideoData({ id: 'longvideo01', duration: 'PT10M' })], 'UC123', 1000, false, new Set(['longvideo01']))).toHaveLength(1);
+  });
+
+  it('stores hidden likes as unknown and not as zero', () => {
+    const data = makeVideoData({ id: 'hiddenlikes', duration: 'PT10M' });
+    delete data.statistics.likeCount;
+    const [video] = transformAndFilterVideos([data], 'UC123', 1000, false);
+    expect(video).toMatchObject({ viewCount: 1000, likeCount: null, commentCount: 10 });
+    expect(video.calculated).toMatchObject({ engagementRate: null, likeRatio: null, commentRatio: 1 });
+  });
+
+  it('counts likes alone when comments are switched off', () => {
+    const data = makeVideoData({ id: 'nocomments1', duration: 'PT10M' });
+    delete data.statistics.commentCount;
+    const [video] = transformAndFilterVideos([data], 'UC123', 1000, false);
+    expect(video).toMatchObject({ likeCount: 100, commentCount: null });
+    expect(video.calculated).toMatchObject({ engagementRate: 10, likeRatio: 10, commentRatio: null });
+  });
+
   it('keeps Shorts when includeShorts is true', () => {
     const data = [
       makeVideoData({ id: 'longvideo01', duration: 'PT10M0S' }),

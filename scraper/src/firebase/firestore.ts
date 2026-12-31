@@ -216,8 +216,8 @@ export async function updateVideoStatsBatch(
   updates: Array<{
     videoId: string;
     viewCount: number;
-    likeCount: number;
-    commentCount: number;
+    likeCount: number | null;
+    commentCount: number | null;
     calculated: CalculatedMetrics;
     statsRefreshedAt: Timestamp;
   }>

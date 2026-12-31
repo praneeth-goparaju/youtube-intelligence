@@ -9,9 +9,11 @@ export interface VideoThumbnails {
 }
 
 export interface CalculatedMetrics {
-  engagementRate: number;
-  likeRatio: number;
-  commentRatio: number;
+  /** Null when the likes are hidden. */
+  engagementRate: number | null;
+  likeRatio: number | null;
+  /** Null when comments are switched off. */
+  commentRatio: number | null;
   viewsPerSubscriber: number;
   viewsPerDay: number;
   performancePercentile?: number;
@@ -30,13 +32,16 @@ export interface Video {
 
   thumbnails: VideoThumbnails;
   thumbnailStoragePath: string;
+  /** YouTube has no thumbnail for this video. */
+  thumbnailUnavailable?: boolean;
 
   duration: string;
   durationSeconds: number;
 
   viewCount: number;
-  likeCount: number;
-  commentCount: number;
+  /** Null when the channel hides it. */
+  likeCount: number | null;
+  commentCount: number | null;
 
   tags: string[];
 

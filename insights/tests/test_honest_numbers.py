@@ -278,3 +278,27 @@ def test_the_cap_does_not_hide_the_best_videos_of_a_strong_type():
     assert profile["summary"]["top10Count"] == 8
     assert profile["title"]["features"]["hooks"]["hasSecret"]["top10"] == 1.0
     assert profile["summary"]["avgViewsPerSubscriber"] < sum(range(2, 82)) / 80
+
+
+def test_videos_with_hidden_likes_stay_out_of_the_engagement_comparison():
+    def video(engagement, element):
+        return {
+            "video": {"calculated": {"viewsPerSubscriber": 1.0, "engagementRate": engagement}},
+            "thumbnail_analysis": {"composition": {"layoutType": element}},
+        }
+
+    videos = [video(5.0, "split-frame")] * 4 + [video(1.0, "single-subject")] * 36 + [video(None, "collage")] * 20
+    profile = generate_content_type_profile("recipe", videos)["engagementProfile"]
+
+    assert profile["top10Count"] == 4
+    assert profile["top10Threshold"] > 1.0
+    assert profile["thumbnail"]["sampleSize"] == {"all": 40, "top10": 4}
+    assert "collage" not in str(profile["thumbnail"]["features"])
+
+
+def test_no_engagement_comparison_when_all_likes_are_hidden():
+    video = {
+        "video": {"calculated": {"viewsPerSubscriber": 1.0, "engagementRate": None}},
+        "thumbnail_analysis": {"composition": {"layoutType": "collage"}},
+    }
+    assert "engagementProfile" not in generate_content_type_profile("recipe", [video] * 40)

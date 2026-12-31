@@ -8,8 +8,8 @@ import { initializeFirebase } from '../firebase/client.js';
 import { saveChannel, saveVideosBatch, getProgress, getVideosByIds, getVideoCount, getThumbnailCount, getAllVideoIdsForChannel, updateVideoStatsBatch, saveUnresolvedChannel, getUnresolvedChannel } from '../firebase/firestore.js';
 import { resolveChannelUrl } from '../youtube/resolver.js';
 import { getChannelDetails, transformChannelData, getUploadsPlaylistId } from '../youtube/channels.js';
-import { getPlaylistVideos, getVideoDetails, calculateVideoMetrics } from '../youtube/videos.js';
-import { getQuotaUsed, getQuotaRemaining, isQuotaLow, setIgnoreQuota } from '../youtube/client.js';
+import { getPlaylistVideos, getShortVideoIds, getVideoDetails, calculateVideoMetrics, readStatistics } from '../youtube/videos.js';
+import { getQuotaUsed, getQuotaRemaining, isQuotaLow, QuotaExhaustedError, setIgnoreQuota } from '../youtube/client.js';
 import {
   getOrCreateProgress,
   updateProgressStatus,
@@ -26,6 +26,9 @@ import {
 import { processThumbnailBatch, processChannelThumbnail } from './thumbnail.js';
 import { transformAndFilterVideos, applyThumbnailPaths } from './video-processing.js';
 import { ChannelsConfig, ChannelInput, UnresolvedChannel } from '../types/index.js';
+
+/** The error text of a result that ends the whole run. */
+const QUOTA_EXHAUSTED = 'Quota exhausted';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -82,17 +85,18 @@ async function processVideoBatch(
   channelId: string,
   videoIds: string[],
   subscriberCount: number | null,
-  settings: ChannelsConfig['settings']
+  settings: ChannelsConfig['settings'],
+  shortIds: ReadonlySet<string>
 ): Promise<{ newVideos: number; thumbnailsDownloaded: number; failedThumbnails: number }> {
   const existingVideos = await getVideosByIds(channelId, videoIds);
   const existingIds = new Set(existingVideos.map((video) => video.videoId));
   const missingIds = videoIds.filter((id) => !existingIds.has(id));
   const videoData = missingIds.length > 0 ? await getVideoDetails(missingIds) : [];
-  const newVideos = transformAndFilterVideos(videoData, channelId, subscriberCount, settings.includeShorts);
+  const newVideos = transformAndFilterVideos(videoData, channelId, subscriberCount, settings.includeShorts, shortIds);
   await saveVideosBatch(channelId, newVideos);
 
   const pendingThumbnails = [...existingVideos, ...newVideos].filter((video) =>
-    !video.thumbnailStoragePath &&
+    !video.thumbnailStoragePath && !video.thumbnailUnavailable &&
     (settings.includeShorts || !video.isShort) &&
     (!settings.skipShortThumbnails || !video.isShort)
   );
@@ -103,7 +107,7 @@ async function processVideoBatch(
   return {
     newVideos: newVideos.length,
     thumbnailsDownloaded: results.filter((result) => result.success).length,
-    failedThumbnails: results.filter((result) => !result.success).length,
+    failedThumbnails: results.filter((result) => !result.success && !result.unavailable).length,
   };
 }
 
@@ -186,7 +190,7 @@ export async function processChannel(
           channelId,
           videosProcessed,
           thumbnailsDownloaded,
-          error: 'Quota exhausted',
+          error: QUOTA_EXHAUSTED,
         };
       }
 
@@ -211,27 +215,31 @@ export async function processChannel(
     logger.success(`Total video IDs from playlist: ${allVideoIds.length}`);
 
     await updateProgressPhase(channelId, 'scraping');
+    const shortIds = await getShortVideoIds(channelId, allVideoIds);
+    let failedThumbnails = 0;
     const videoChunks = chunk(allVideoIds, config.scraper.batchSize);
     for (const batchIds of videoChunks) {
       if (isQuotaLow()) {
         await saveQuotaToProgress(channelId);
-        return { success: false, channelId, videosProcessed, thumbnailsDownloaded, error: 'Quota exhausted' };
+        return { success: false, channelId, videosProcessed, thumbnailsDownloaded, error: QUOTA_EXHAUSTED };
       }
 
-      const result = await processVideoBatch(channelId, batchIds, channel.subscriberCount, settings);
+      const result = await processVideoBatch(channelId, batchIds, channel.subscriberCount, settings, shortIds);
       videosProcessed += result.newVideos;
       thumbnailsDownloaded += result.thumbnailsDownloaded;
       await updateProgressVideos(channelId, videosProcessed, batchIds.at(-1) ?? null, null);
       await updateProgressThumbnails(channelId, thumbnailsDownloaded);
-      if (result.failedThumbnails > 0) {
-        throw new Error(`${result.failedThumbnails} thumbnail(s) failed; run again to retry them`);
-      }
+      failedThumbnails += result.failedThumbnails;
       logger.info(`Saved ${videosProcessed} videos and ${thumbnailsDownloaded} thumbnails`);
       await delay(config.scraper.apiDelayMs);
     }
 
+    if (failedThumbnails > 0) {
+      throw new Error(`${failedThumbnails} thumbnail(s) failed; run again to retry them`);
+    }
+
     await updateProgressPhase(channelId, 'calculations');
-    await completeProgress(channelId, allVideoIds[0] ?? null);
+    await completeProgress(channelId, allVideoIds);
 
     logger.success(`Completed: ${channel.channelTitle}`);
     logger.stats({
@@ -247,6 +255,9 @@ export async function processChannel(
       thumbnailsDownloaded,
     };
   } catch (error) {
+    if (error instanceof QuotaExhaustedError) {
+      return { ...(await stopForQuota(error, channelId)), videosProcessed, thumbnailsDownloaded };
+    }
     const errorMessage = (error as Error).message;
     logger.error(`Failed: ${errorMessage}`);
 
@@ -284,6 +295,15 @@ export async function processChannel(
   }
 }
 
+/** YouTube itself refused a request for lack of quota. The channel has not failed; the next run goes on with it. */
+async function stopForQuota(error: QuotaExhaustedError, channelId?: string) {
+  logger.warn(error.message);
+  if (channelId) {
+    await saveQuotaToProgress(channelId).catch((saveError: Error) => logger.warn(`Could not save the quota: ${saveError.message}`));
+  }
+  return { success: false, channelId, error: QUOTA_EXHAUSTED };
+}
+
 /** Fetch videos since the last fully completed playlist scan. */
 export async function updateChannel(
   input: ChannelInput,
@@ -312,44 +332,54 @@ export async function updateChannel(
     const channel = transformChannelData(channelData, input);
     await saveChannel(channel);
 
-    const completedVideoId = existingProgress.lastCompletedPlaylistVideoId;
-    let firstVideoId: string | null = null;
+    const knownIds = new Set(existingProgress.recentPlaylistVideoIds ?? []);
+    if (existingProgress.lastCompletedPlaylistVideoId) knownIds.add(existingProgress.lastCompletedPlaylistVideoId);
+    const maxVideos = settings.maxVideosPerChannel ?? Infinity;
+    let newestIds: string[] | null = null;
     let pageToken: string | null = null;
     const candidateIds: string[] = [];
     do {
       if (isQuotaLow()) {
         await saveQuotaToProgress(channelId);
-        return { success: false, channelId, newVideos, thumbnailsDownloaded, error: 'Quota exhausted' };
+        return { success: false, channelId, newVideos, thumbnailsDownloaded, error: QUOTA_EXHAUSTED };
       }
       const page = await getPlaylistVideos(getUploadsPlaylistId(channelId), pageToken ?? undefined);
       const ids = page.items.map((item) => item.videoId).filter(Boolean);
-      if (firstVideoId === null) firstVideoId = ids[0] ?? null;
-      const completedIndex = completedVideoId ? ids.indexOf(completedVideoId) : -1;
-      candidateIds.push(...(completedIndex >= 0 ? ids.slice(0, completedIndex) : ids));
-      if (completedIndex >= 0) break;
+      newestIds ??= ids;
+      const knownIndex = ids.findIndex((id) => knownIds.has(id));
+      candidateIds.push(...(knownIndex >= 0 ? ids.slice(0, knownIndex) : ids));
+      if (knownIndex >= 0 || candidateIds.length >= maxVideos) break;
       pageToken = page.nextPageToken;
       if (pageToken) await delay(config.scraper.apiDelayMs);
     } while (pageToken);
+    candidateIds.splice(maxVideos);
 
+    const shortIds = await getShortVideoIds(channelId, candidateIds);
+    let failedThumbnails = 0;
     for (const batchIds of chunk(candidateIds, config.scraper.batchSize)) {
       if (isQuotaLow()) {
         await saveQuotaToProgress(channelId);
-        return { success: false, channelId, newVideos, thumbnailsDownloaded, error: 'Quota exhausted' };
+        return { success: false, channelId, newVideos, thumbnailsDownloaded, error: QUOTA_EXHAUSTED };
       }
-      const result = await processVideoBatch(channelId, batchIds, channel.subscriberCount, settings);
+      const result = await processVideoBatch(channelId, batchIds, channel.subscriberCount, settings, shortIds);
       newVideos += result.newVideos;
       thumbnailsDownloaded += result.thumbnailsDownloaded;
-      if (result.failedThumbnails > 0) {
-        throw new Error(`${result.failedThumbnails} thumbnail(s) failed; run again to retry them`);
-      }
+      failedThumbnails += result.failedThumbnails;
       await saveQuotaToProgress(channelId);
       await delay(config.scraper.apiDelayMs);
     }
 
-    await updateProgressForUpdate(channelId, newVideos, channel.videoCount, firstVideoId);
+    if (failedThumbnails > 0) {
+      throw new Error(`${failedThumbnails} thumbnail(s) failed; run again to retry them`);
+    }
+
+    await updateProgressForUpdate(channelId, newVideos, channel.videoCount, newestIds ?? []);
     logger.success(`Update complete: ${channel.channelTitle} (${newVideos} new videos)`);
     return { success: true, channelId, newVideos, thumbnailsDownloaded };
   } catch (error) {
+    if (error instanceof QuotaExhaustedError) {
+      return { ...(await stopForQuota(error, channelId)), newVideos, thumbnailsDownloaded };
+    }
     const errorMessage = error instanceof Error ? error.message : String(error);
     logger.error(`Update failed: ${errorMessage}`);
     return { success: false, channelId, newVideos, thumbnailsDownloaded, error: errorMessage };
@@ -426,15 +456,14 @@ export async function refreshChannel(
 
       for (const result of waveResults) {
         if (result.status === 'rejected') {
+          quotaExhausted ||= result.reason instanceof QuotaExhaustedError;
           failedBatches++;
           logger.warn(`Batch fetch failed: ${result.reason}`);
           continue;
         }
 
         const updates = result.value.map((data) => {
-          const viewCount = parseInt(data.statistics.viewCount, 10) || 0;
-          const likeCount = parseInt(data.statistics.likeCount, 10) || 0;
-          const commentCount = parseInt(data.statistics.commentCount, 10) || 0;
+          const { viewCount, likeCount, commentCount } = readStatistics(data.statistics);
           const publishedAt = new Date(data.snippet.publishedAt);
           const tags = data.snippet.tags || [];
 
@@ -458,6 +487,7 @@ export async function refreshChannel(
       }
 
       logger.info(`Refreshed ${videosRefreshed}/${allVideoIds.length} videos`);
+      if (quotaExhausted) break;
       await delay(config.scraper.apiDelayMs);
     }
 
@@ -465,7 +495,7 @@ export async function refreshChannel(
       await saveQuotaToProgress(channelId);
       return {
         success: false, channelId, videosRefreshed,
-        error: quotaExhausted ? 'Quota exhausted' : `${failedBatches} video batch(es) failed to refresh`,
+        error: quotaExhausted ? QUOTA_EXHAUSTED : `${failedBatches} video batch(es) failed to refresh`,
       };
     }
 
@@ -479,6 +509,9 @@ export async function refreshChannel(
 
     return { success: true, channelId, videosRefreshed };
   } catch (error) {
+    if (error instanceof QuotaExhaustedError) {
+      return { ...(await stopForQuota(error, channelId)), videosRefreshed: 0 };
+    }
     const errorMessage = (error as Error).message;
     logger.error(`Refresh failed: ${errorMessage}`);
     return { success: false, channelId, videosRefreshed: 0, error: errorMessage };
@@ -546,21 +579,19 @@ export async function runScraper(options: { updateMode?: boolean; refreshMode?: 
       break;
     }
 
+    let failed = false;
+
     if (updateMode) {
       logger.subheader(`Updating [${i + 1}/${channelsConfig.channels.length}]: ${channelInput.url}`);
       const result = await updateChannel(channelInput, channelsConfig.settings);
 
-      if (result.success) {
-        channelsProcessed++;
-        totalVideos += result.newVideos;
-        totalThumbnails += result.thumbnailsDownloaded;
-      } else {
-        if (result.error === 'Quota exhausted') {
-          logger.warn('Stopping due to quota exhaustion.');
-          break;
-        }
-        channelsFailed++;
+      totalVideos += result.newVideos;
+      totalThumbnails += result.thumbnailsDownloaded;
+      if (result.error === QUOTA_EXHAUSTED) {
+        logger.warn('Stopping due to quota exhaustion.');
+        break;
       }
+      failed ||= !result.success;
     }
 
     if (refreshMode) {
@@ -572,35 +603,29 @@ export async function runScraper(options: { updateMode?: boolean; refreshMode?: 
       logger.subheader(`Refreshing [${i + 1}/${channelsConfig.channels.length}]: ${channelInput.url}`);
       const refreshResult = await refreshChannel(channelInput, channelsConfig.settings);
 
-      if (refreshResult.success) {
-        if (!updateMode) channelsProcessed++;
-        totalVideosRefreshed += refreshResult.videosRefreshed;
-      } else {
-        if (refreshResult.error === 'Quota exhausted') {
-          logger.warn('Stopping due to quota exhaustion.');
-          break;
-        }
-        if (!updateMode) channelsFailed++;
+      totalVideosRefreshed += refreshResult.videosRefreshed;
+      if (refreshResult.error === QUOTA_EXHAUSTED) {
+        logger.warn('Stopping due to quota exhaustion.');
+        break;
       }
+      failed ||= !refreshResult.success;
     }
 
     if (!updateMode && !refreshMode) {
       logger.subheader(`Processing [${i + 1}/${channelsConfig.channels.length}]: ${channelInput.url}`);
       const result = await processChannel(channelInput, channelsConfig.settings);
 
-      if (result.success) {
-        channelsProcessed++;
-        totalVideos += result.videosProcessed;
-        totalThumbnails += result.thumbnailsDownloaded;
-      } else {
-        if (result.error === 'Quota exhausted') {
-          logger.warn('Stopping due to quota exhaustion.');
-          break;
-        }
-        channelsFailed++;
+      totalVideos += result.videosProcessed;
+      totalThumbnails += result.thumbnailsDownloaded;
+      if (result.error === QUOTA_EXHAUSTED) {
+        logger.warn('Stopping due to quota exhaustion.');
+        break;
       }
+      failed ||= !result.success;
     }
 
+    if (failed) channelsFailed++;
+    else channelsProcessed++;
     logger.divider();
   }
 
@@ -633,11 +658,15 @@ export async function runScraper(options: { updateMode?: boolean; refreshMode?: 
 
   logger.divider();
 
-  if (getQuotaRemaining() < config.scraper.quotaWarningThreshold) {
-    logger.warn('Quota nearly exhausted. Run again after midnight Pacific Time.');
-  } else if (channelsProcessed < channelsConfig.channels.length) {
+  const channelsLeft = channelsConfig.channels.length - channelsProcessed - channelsFailed;
+  if (channelsFailed > 0) {
     const flags = [updateMode && '--update', refreshMode && '--refresh'].filter(Boolean).join(' ');
-    logger.info(`More channels to process. Run again: npm start${flags ? ` -- ${flags}` : ''}`);
+    logger.warn(`${channelsFailed} channel(s) failed, see the messages above. Run again: npm start${flags ? ` -- ${flags}` : ''}`);
+  }
+  if (channelsLeft > 0) {
+    logger.warn(`Quota nearly exhausted, ${channelsLeft} channel(s) left. Run again after midnight Pacific Time.`);
+  } else if (channelsFailed > 0) {
+    return;
   } else if (refreshMode) {
     logger.success('All channels refreshed!');
   } else if (updateMode) {

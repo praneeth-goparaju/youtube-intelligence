@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const state = vi.hoisted(() => ({
   documents: new Map<string, Record<string, unknown>>(),
@@ -8,13 +10,20 @@ const state = vi.hoisted(() => ({
   thumbnailRequests: [] as string[],
   failDetails: false,
   thumbnailFailureIds: new Set<string>(),
+  thumbnailMissingIds: new Set<string>(),
+  shortIds: new Set<string>(),
+  hiddenLikes: false,
+  quotaEndsAt: '',
+  quotaEndsInDetails: false,
+  detailRequests: 0,
+  resolved: [] as string[],
+  messages: [] as string[],
+  config: { scraper: { batchSize: 50, apiDelayMs: 0, maxRetries: 1, retryDelayMs: 0, quotaWarningThreshold: 500 }, quota: { dailyLimit: 10000 }, youtube: { apiKey: 'test' }, paths: { channelsConfig: '' } },
 }));
 
-vi.mock('../../src/config.js', () => ({
-  config: { scraper: { batchSize: 50, apiDelayMs: 0, maxRetries: 1, retryDelayMs: 0 }, quota: { dailyLimit: 10000 }, youtube: { apiKey: 'test' } },
-}));
+vi.mock('../../src/config.js', () => ({ config: state.config }));
 vi.mock('../../src/utils/logger.js', () => ({
-  logger: new Proxy({}, { get: () => () => undefined }),
+  logger: new Proxy({}, { get: () => (message: unknown) => { state.messages.push(typeof message === 'string' ? message : JSON.stringify(message)); } }),
 }));
 vi.mock('../../src/firebase/client.js', () => {
   function doc(path: string) {
@@ -49,15 +58,21 @@ vi.mock('../../src/firebase/client.js', () => {
   return { initializeFirebase: () => ({}), getDb: () => db };
 });
 vi.mock('../../src/youtube/resolver.js', () => ({
-  resolveChannelUrl: async () => ({ channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa', quotaCost: 0, resolvedFrom: 'channelId' }),
+  resolveChannelUrl: async (url: string) => {
+    state.resolved.push(url);
+    const { QuotaExhaustedError } = await import('../../src/youtube/client.js');
+    if (url === state.quotaEndsAt) throw new QuotaExhaustedError();
+    return { channelId: url.split('/').at(-1), quotaCost: 0, resolvedFrom: 'channelId' };
+  },
 }));
-vi.mock('../../src/youtube/client.js', () => ({
+vi.mock('../../src/youtube/client.js', async (original) => ({
+  ...await original(),
   isQuotaLow: () => state.lowChecks.shift() ?? false,
   getQuotaUsed: () => 0, getQuotaRemaining: () => 10000, setQuotaUsed: () => {}, setIgnoreQuota: () => {},
 }));
 vi.mock('../../src/youtube/channels.js', async (original) => ({
   ...await original(),
-  getChannelDetails: async () => ({ id: 'UCaaaaaaaaaaaaaaaaaaaaaa', snippet: { title: 'Test', description: '', thumbnails: {}, publishedAt: '2025-01-01T00:00:00Z' }, statistics: { subscriberCount: '1000', videoCount: '100', viewCount: '10000' } }),
+  getChannelDetails: async (id: string) => ({ id, snippet: { title: 'Test', description: '', thumbnails: {}, publishedAt: '2025-01-01T00:00:00Z' }, statistics: { subscriberCount: '1000', videoCount: '100', viewCount: '10000' } }),
 }));
 vi.mock('../../src/youtube/videos.js', async (original) => ({
   ...await original(),
@@ -65,20 +80,23 @@ vi.mock('../../src/youtube/videos.js', async (original) => ({
     const i = token ? Number(token) : 0;
     return { items: state.pages[i].map((videoId) => ({ videoId })), nextPageToken: i + 1 < state.pages.length ? String(i + 1) : null, totalResults: state.pages.flat().length };
   },
+  getShortVideoIds: async () => state.shortIds,
   getVideoDetails: async (ids: string[]) => {
+    state.detailRequests++;
+    if (state.quotaEndsInDetails) throw new (await import('../../src/youtube/client.js')).QuotaExhaustedError();
     if (state.failDetails) throw new Error('simulated transient API failure');
-    return ids.map((id) => ({ id, snippet: { title: id, description: '', publishedAt: '2025-01-01T00:00:00Z', thumbnails: {}, categoryId: '22', tags: [] }, contentDetails: { duration: 'PT10M', definition: 'hd', caption: 'false', licensedContent: false }, statistics: { viewCount: '100', likeCount: '1', commentCount: '1' } }));
+    return ids.map((id) => ({ id, snippet: { title: id, description: '', publishedAt: '2025-01-01T00:00:00Z', thumbnails: {}, categoryId: '22', tags: [] }, contentDetails: { duration: id.startsWith('s') ? 'PT40S' : 'PT10M', definition: 'hd', caption: 'false', licensedContent: false }, statistics: { viewCount: '100', ...(state.hiddenLikes ? {} : { likeCount: '1' }), commentCount: '1' } }));
   },
 }));
 vi.mock('../../src/scraper/thumbnail.js', () => ({
   processChannelThumbnail: async () => 'channel_thumbnails/UCaaaaaaaaaaaaaaaaaaaaaa.jpg',
   processThumbnailBatch: async (ids: string[], channelId: string) => {
     state.thumbnailRequests.push(...ids);
-    return ids.map((videoId) => state.thumbnailFailureIds.has(videoId) ? { videoId, success: false, error: 'temporary download failure' } : { videoId, success: true, storagePath: `thumbnails/${channelId}/${videoId}.jpg` });
+    return ids.map((videoId) => state.thumbnailMissingIds.has(videoId) ? { videoId, success: false, unavailable: true } : state.thumbnailFailureIds.has(videoId) ? { videoId, success: false, error: 'temporary download failure' } : { videoId, success: true, storagePath: `thumbnails/${channelId}/${videoId}.jpg` });
   },
 }));
 
-import { processChannel, updateChannel, refreshChannel, parseChannelsConfig } from '../../src/scraper/index.js';
+import { processChannel, updateChannel, refreshChannel, runScraper, parseChannelsConfig } from '../../src/scraper/index.js';
 import { createInitialProgress } from '../../src/firebase/firestore.js';
 
 const channelId = 'UCaaaaaaaaaaaaaaaaaaaaaa';
@@ -92,6 +110,7 @@ function completeExistingChannel() {
   state.documents.set(`channels/${channelId}`, { channelId, thumbnailStoragePath: `channel_thumbnails/${channelId}.jpg` });
 }
 beforeEach(() => {
+  state.shortIds.clear(); state.thumbnailMissingIds.clear(); state.hiddenLikes = false; state.quotaEndsAt = ''; state.quotaEndsInDetails = false; state.detailRequests = 0; state.resolved = []; state.messages = [];
   state.documents.clear(); state.lowChecks = []; state.pages = []; state.thumbnailRequests = []; state.failDetails = false; state.thumbnailFailureIds.clear();
 });
 describe('scraper recovery', () => {
@@ -165,6 +184,53 @@ describe('scraper recovery', () => {
     expect(state.thumbnailRequests).toHaveLength(51);
   });
 
+  it.each(['full', 'update'])('one thumbnail that keeps failing does not hold back older videos in a %s scrape', async (mode) => {
+    const newer = page('a'); const older = page('b'); state.pages = [newer, older]; state.thumbnailFailureIds.add(newer[0]);
+    if (mode === 'update') completeExistingChannel();
+    const result = mode === 'full' ? await processChannel(input, settings) : await updateChannel(input, settings);
+    expect(result).toMatchObject({ success: false, thumbnailsDownloaded: 99, error: expect.stringContaining('1 thumbnail(s) failed') });
+    for (const id of older) expect(state.documents.get(videoKey(id))?.thumbnailStoragePath).toBeTruthy();
+  });
+
+  it('completes a channel with a video that has no thumbnail, and does not ask for it again', async () => {
+    const ids = page('a'); state.pages = [ids]; state.thumbnailMissingIds.add(ids[0]);
+    expect((await processChannel(input, settings)).success).toBe(true);
+    expect(state.documents.get(progressKey)?.status).toBe('completed');
+    expect(state.documents.get(videoKey(ids[0]))).toMatchObject({ thumbnailStoragePath: '', thumbnailUnavailable: true });
+    state.thumbnailRequests = []; state.documents.set(progressKey, { ...state.documents.get(progressKey), recentPlaylistVideoIds: [], lastCompletedPlaylistVideoId: null });
+    expect((await updateChannel(input, settings)).success).toBe(true);
+    expect(state.thumbnailRequests).toEqual([]);
+  });
+
+  it('an update finds its place although the newest video of the last scan was deleted', async () => {
+    const all = [...page('a'), ...page('b'), ...page('c')]; const limited = { ...settings, maxVideosPerChannel: 50 };
+    state.pages = [all.slice(0, 50), all.slice(50, 100), all.slice(100)];
+    expect((await processChannel(input, limited)).success).toBe(true);
+    const later = ['new0000001', ...all.slice(3)]; state.pages = [later.slice(0, 50), later.slice(50, 100), later.slice(100)];
+    expect(await updateChannel(input, limited)).toMatchObject({ success: true, newVideos: 1 });
+    expect(await updateChannel(input, limited)).toMatchObject({ success: true, newVideos: 0 });
+  });
+
+  it('an update that no longer finds its place still keeps to maxVideosPerChannel', async () => {
+    completeExistingChannel(); state.documents.set(progressKey, { ...state.documents.get(progressKey), lastCompletedPlaylistVideoId: 'deleted' });
+    state.pages = [page('a'), page('b'), page('c')];
+    expect(await updateChannel(input, { ...settings, maxVideosPerChannel: 60 })).toMatchObject({ success: true, newVideos: 60 });
+  });
+
+  it('leaves out Shorts that only the Shorts playlist reveals', async () => {
+    const ids = page('s'); state.pages = [ids]; state.shortIds = new Set(ids.slice(0, 3));
+    expect((await processChannel(input, settings)).videosProcessed).toBe(47);
+    completeExistingChannel(); state.documents.delete(videoKey(ids[9]));
+    state.shortIds.add(ids[9]);
+    expect(await updateChannel(input, settings)).toMatchObject({ success: true, newVideos: 0 });
+  });
+
+  it('a refresh replaces the like count with "unknown" once the likes are hidden', async () => {
+    completeExistingChannel(); state.documents.set(videoKey('v0000000000'), { videoId: 'v0000000000', likeCount: 5000 }); state.hiddenLikes = true;
+    expect((await refreshChannel(input, settings)).success).toBe(true);
+    expect(state.documents.get(videoKey('v0000000000'))).toMatchObject({ likeCount: null, calculated: { engagementRate: null } });
+  });
+
   it.each(['update', 'refresh'])('preserves stored channel thumbnails on %s', async (mode) => {
     completeExistingChannel(); state.pages = [[]];
     if (mode === 'update') await updateChannel(input, settings); else await refreshChannel(input, settings);
@@ -184,6 +250,53 @@ describe('scraper recovery', () => {
     state.lowChecks = [false, true];
     expect(await refreshChannel(input, settings)).toMatchObject({ success: false, videosRefreshed: 250, error: 'Quota exhausted' });
     expect(state.documents.get(progressKey)?.lastRefreshAt).toBeUndefined();
+  });
+});
+
+it('a refresh ends when YouTube says the quota is used up', async () => {
+  completeExistingChannel();
+  for (const prefix of ['a', 'b', 'c', 'd', 'e', 'f']) for (const videoId of page(prefix)) state.documents.set(videoKey(videoId), { videoId });
+  state.quotaEndsInDetails = true;
+  expect(await refreshChannel(input, settings)).toMatchObject({ success: false, videosRefreshed: 0, error: 'Quota exhausted' });
+  expect(state.detailRequests).toBe(5); // one round of requests that were sent together
+});
+
+describe('a run over several channels', () => {
+  const urls = ['b', 'c', 'd'].map((letter) => `https://youtube.com/channel/UC${letter.repeat(22)}`);
+  const progressOf = (url: string) => state.documents.get(`scrape_progress/${url.split('/').at(-1)}`);
+  beforeEach(() => {
+    state.config.paths.channelsConfig = join(tmpdir(), `channels-${process.pid}.json`);
+    writeFileSync(state.config.paths.channelsConfig, JSON.stringify({ channels: urls.map((url) => ({ url, category: 'test', priority: 1 })), settings }));
+    state.pages = [page('a')];
+  });
+  const complete = () => urls.forEach((url) => {
+    const id = url.split('/').at(-1)!;
+    state.documents.set(`scrape_progress/${id}`, { ...createInitialProgress(id, 'Test', url, 1), status: 'completed', lastCompletedPlaylistVideoId: 'a0000000000' });
+    state.documents.set(`channels/${id}/videos/a0000000000`, { videoId: 'a0000000000', thumbnailStoragePath: 'x' });
+  });
+
+  it('ends when YouTube says the quota is used up, and marks no channel as failed', async () => {
+    state.quotaEndsAt = urls[1];
+    await runScraper({ ignoreQuota: true });
+    expect(state.resolved).toEqual(urls.slice(0, 2));
+    expect(progressOf(urls[0])?.status).toBe('completed');
+    expect([...state.documents.keys()].filter((key) => key.startsWith('unresolved_channels/'))).toEqual([]);
+    expect(state.messages.at(-1)).toMatch(/after midnight Pacific/);
+  });
+
+  it('a refresh that failed counts as failed when it follows an update', async () => {
+    complete(); state.failDetails = true;
+    await runScraper({ updateMode: true, refreshMode: true });
+    expect(state.messages.join()).toContain('"Channels Processed":"0/3","Channels Failed":3');
+    expect(state.messages.join()).not.toMatch(/All channels/);
+    expect(state.messages.at(-1)).toMatch(/3 channel\(s\) failed.*--update --refresh/);
+  });
+
+  it('says so when every step worked', async () => {
+    complete();
+    await runScraper({ updateMode: true, refreshMode: true });
+    expect(state.messages.join()).toContain('"Channels Processed":"3/3","Channels Failed":0');
+    expect(state.messages.at(-1)).toMatch(/All channels/);
   });
 });
 

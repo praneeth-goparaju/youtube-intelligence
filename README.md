@@ -34,6 +34,10 @@ cp config/channels.json.example config/channels.json  # channels to scrape
 
 `config/channels.json` lists each channel's `url`, `category` and `priority` (1 to 3). Its `settings` block controls `maxVideosPerChannel`, `includeShorts`, `includePrivate` and `skipShortThumbnails`.
 
+Use a channel's `@handle` or `/channel/` address. An old `/c/` address works only when the channel has the same name as its handle, because the API cannot look those up.
+
+The API does not say which videos are Shorts. The scraper asks for the channel's Shorts playlist, which YouTube keeps but does not document. Where that playlist is missing, only Shorts with a `#shorts` tag or a link to themselves are recognised, and the others are stored as normal videos.
+
 ## Running the pipeline
 
 These commands use real YouTube quota (10,000 units a day), Gemini credits and your Firestore. The scraper saves progress and resumes the next day when quota runs out.

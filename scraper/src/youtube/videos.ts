@@ -1,4 +1,4 @@
-import { getYoutubeClient, addQuotaUsage } from './client.js';
+import { callYoutube, YoutubeRequestError } from './client.js';
 import { Timestamp } from 'firebase-admin/firestore';
 import { Video, PlaylistItem, CalculatedMetrics, VideoThumbnails } from '../types/index.js';
 import { parseDuration, isShortVideoDetailed } from '../utils/duration.js';
@@ -7,12 +7,8 @@ import {
   getDayOfWeek,
   getHourIST,
   VIDEO_CATEGORIES,
-  retry,
 } from '../utils/helpers.js';
-import { config } from '../config.js';
-
-const API_MAX_RETRIES = config.scraper.maxRetries;
-const API_BASE_DELAY_MS = config.scraper.retryDelayMs;
+import { logger } from '../utils/logger.js';
 
 interface PlaylistPageResult {
   items: PlaylistItem[];
@@ -21,43 +17,55 @@ interface PlaylistPageResult {
 }
 
 /**
- * Get videos from uploads playlist with pagination
- * Includes retry logic for transient errors
+ * Get one page of a playlist, newest video first for a channel's uploads.
  */
 export async function getPlaylistVideos(
   playlistId: string,
   pageToken?: string
 ): Promise<PlaylistPageResult> {
-  const youtube = getYoutubeClient();
+  const data = await callYoutube(1, (youtube) => youtube.playlistItems.list({
+    part: ['snippet'],
+    playlistId,
+    maxResults: 50,
+    pageToken,
+  }));
 
-  return retry(
-    async () => {
-      const response = await youtube.playlistItems.list({
-        part: ['snippet'],
-        playlistId,
-        maxResults: 50,
-        pageToken,
-      });
-      addQuotaUsage(1);
+  return {
+    items: (data.items || []).map((item) => ({
+      videoId: item.snippet?.resourceId?.videoId || '',
+      publishedAt: item.snippet?.publishedAt || '',
+      title: item.snippet?.title || '',
+      description: item.snippet?.description || '',
+    })),
+    nextPageToken: data.nextPageToken || null,
+    totalResults: data.pageInfo?.totalResults || 0,
+  };
+}
 
-      const items: PlaylistItem[] = (response.data.items || []).map((item) => ({
-        videoId: item.snippet?.resourceId?.videoId || '',
-        publishedAt: item.snippet?.publishedAt || '',
-        title: item.snippet?.title || '',
-        description: item.snippet?.description || '',
-      }));
-
-      return {
-        items,
-        nextPageToken: response.data.nextPageToken || null,
-        totalResults: response.data.pageInfo?.totalResults || 0,
-      };
-    },
-    API_MAX_RETRIES,
-    API_BASE_DELAY_MS
-  ).catch((error) => {
-    throw new Error(`Failed to fetch playlist ${playlistId} after ${API_MAX_RETRIES} retries: ${(error as Error).message}`);
-  });
+/**
+ * Find out which of these videos are Shorts, from the channel's Shorts playlist.
+ *
+ * The API has no field for it. YouTube keeps a playlist "UUSH..." next to the uploads playlist "UU...",
+ * but does not document it. Without that playlist only Shorts with a hashtag or an own link are recognised
+ * (isShortVideoDetailed). Reads until a page has none of the videos, because older pages have none either.
+ */
+export async function getShortVideoIds(channelId: string, videoIds: string[]): Promise<Set<string>> {
+  const wanted = new Set(videoIds);
+  const shorts = new Set<string>();
+  let pageToken: string | undefined;
+  try {
+    while (shorts.size < wanted.size) {
+      const page = await getPlaylistVideos(`UUSH${channelId.slice(2)}`, pageToken);
+      const found = page.items.map((item) => item.videoId).filter((id) => wanted.has(id));
+      found.forEach((id) => shorts.add(id));
+      if (found.length === 0 || !page.nextPageToken) break;
+      pageToken = page.nextPageToken;
+    }
+  } catch (error) {
+    if (!(error instanceof YoutubeRequestError) || error.status === undefined || error.status >= 500) throw error;
+    if (error.status !== 404) logger.warn(`No list of Shorts for ${channelId}, only tagged ones are recognised: ${error.message}`);
+  }
+  return shorts;
 }
 
 export interface YouTubeVideoData {
@@ -85,9 +93,9 @@ export interface YouTubeVideoData {
     licensedContent: boolean;
   };
   statistics: {
-    viewCount: string;
-    likeCount: string;
-    commentCount: string;
+    viewCount?: string;
+    likeCount?: string;
+    commentCount?: string;
   };
   topicDetails?: {
     topicCategories?: string[];
@@ -99,7 +107,6 @@ export interface YouTubeVideoData {
 
 /**
  * Get detailed video information for a batch of video IDs
- * Includes retry logic for transient errors
  */
 export async function getVideoDetails(videoIds: string[]): Promise<YouTubeVideoData[]> {
   if (videoIds.length === 0) return [];
@@ -107,23 +114,26 @@ export async function getVideoDetails(videoIds: string[]): Promise<YouTubeVideoD
     throw new Error(`Batch size exceeds 50: ${videoIds.length}`);
   }
 
-  const youtube = getYoutubeClient();
+  const { items } = await callYoutube(1, (youtube) => youtube.videos.list({
+    part: ['snippet', 'contentDetails', 'statistics', 'topicDetails', 'status'],
+    id: videoIds,
+  }));
+  return (items || []) as unknown as YouTubeVideoData[];
+}
 
-  return retry(
-    async () => {
-      const response = await youtube.videos.list({
-        part: ['snippet', 'contentDetails', 'statistics', 'topicDetails', 'status'],
-        id: videoIds,
-      });
-      addQuotaUsage(1);
-
-      return (response.data.items || []) as unknown as YouTubeVideoData[];
-    },
-    API_MAX_RETRIES,
-    API_BASE_DELAY_MS
-  ).catch((error) => {
-    throw new Error(`Failed to fetch video details after ${API_MAX_RETRIES} retries: ${(error as Error).message}`);
-  });
+/** Read the counts. YouTube leaves out likes that are hidden and comments that are switched off: null. */
+export function readStatistics(statistics: YouTubeVideoData['statistics']): {
+  viewCount: number; likeCount: number | null; commentCount: number | null;
+} {
+  const count = (value: string | undefined): number | null => {
+    const number = parseInt(value ?? '', 10);
+    return Number.isNaN(number) ? null : number;
+  };
+  return {
+    viewCount: count(statistics.viewCount) ?? 0,
+    likeCount: count(statistics.likeCount),
+    commentCount: count(statistics.commentCount),
+  };
 }
 
 /**
@@ -134,25 +144,24 @@ export function calculateVideoMetrics(
   video: {
     publishedAt: Date;
     viewCount: number;
-    likeCount: number;
-    commentCount: number;
+    likeCount: number | null;
+    commentCount: number | null;
     tags: string[];
   },
   subscriberCount: number | null
 ): CalculatedMetrics {
   const now = new Date();
   const daysSince = Math.max(1, daysBetween(video.publishedAt, now));
+  const percentOfViews = (count: number | null): number | null => {
+    if (count === null) return null;
+    return video.viewCount > 0 ? (count / video.viewCount) * 100 : 0;
+  };
 
   return {
-    engagementRate: video.viewCount > 0
-      ? ((video.likeCount + video.commentCount) / video.viewCount) * 100
-      : 0,
-    likeRatio: video.viewCount > 0
-      ? (video.likeCount / video.viewCount) * 100
-      : 0,
-    commentRatio: video.viewCount > 0
-      ? (video.commentCount / video.viewCount) * 100
-      : 0,
+    // Unknown while the likes are hidden. With comments switched off there are none, so the likes are all of it.
+    engagementRate: percentOfViews(video.likeCount === null ? null : video.likeCount + (video.commentCount ?? 0)),
+    likeRatio: percentOfViews(video.likeCount),
+    commentRatio: percentOfViews(video.commentCount),
     viewsPerSubscriber: (subscriberCount !== null && subscriberCount > 0)
       ? video.viewCount / subscriberCount
       : 0,
@@ -166,11 +175,13 @@ export function calculateVideoMetrics(
 /**
  * Transform YouTube API video data to our Video schema
  * @param subscriberCount - Channel subscriber count, or null if hidden
+ * @param inShortsPlaylist - Whether the channel's Shorts playlist contains the video
  */
 export function transformVideoData(
   data: YouTubeVideoData,
   channelId: string,
-  subscriberCount: number | null
+  subscriberCount: number | null,
+  inShortsPlaylist = false
 ): Omit<Video, 'thumbnailStoragePath'> {
   const publishedAt = new Date(data.snippet.publishedAt);
   const durationSeconds = parseDuration(data.contentDetails.duration);
@@ -183,9 +194,7 @@ export function transformVideoData(
     maxres: data.snippet.thumbnails.maxres?.url || null,
   };
 
-  const viewCount = parseInt(data.statistics.viewCount, 10) || 0;
-  const likeCount = parseInt(data.statistics.likeCount, 10) || 0;
-  const commentCount = parseInt(data.statistics.commentCount, 10) || 0;
+  const { viewCount, likeCount, commentCount } = readStatistics(data.statistics);
   const tags = data.snippet.tags || [];
 
   const calculated = calculateVideoMetrics(
@@ -230,7 +239,7 @@ export function transformVideoData(
 
     topicCategories: data.topicDetails?.topicCategories || [],
 
-    isShort: isShortVideoDetailed({ durationSeconds, title: data.snippet.title, description: data.snippet.description, publishedAt, videoId: data.id }).isShort,
+    isShort: isShortVideoDetailed({ durationSeconds, title: data.snippet.title, description: data.snippet.description, publishedAt, videoId: data.id, inShortsPlaylist }).isShort,
     videoUrl: `https://www.youtube.com/watch?v=${data.id}`,
 
     scrapedAt: Timestamp.now(),
