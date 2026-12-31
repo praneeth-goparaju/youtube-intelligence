@@ -83,7 +83,7 @@ def create_batch_job(model: str, src_file_name: str) -> Any:
     """Create a batch prediction job.
 
     Args:
-        model: Model name (e.g., "gemini-2.5-flash").
+        model: Model name (e.g., "gemini-3.5-flash-lite").
         src_file_name: Uploaded file resource name (e.g., "files/abc123").
 
     Returns:

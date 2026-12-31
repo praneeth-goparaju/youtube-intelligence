@@ -21,7 +21,7 @@ def test_batch_file_lifecycle_uses_real_sdk_serialization(monkeypatch, tmp_path)
         "name": "batches/job-1",
         "metadata": {
             "state": "BATCH_STATE_SUCCEEDED",
-            "model": "models/gemini-2.5-flash",
+            "model": "models/gemini-3.5-flash-lite",
             "output": {"responsesFile": "files/results"},
         },
     }
@@ -42,7 +42,7 @@ def test_batch_file_lifecycle_uses_real_sdk_serialization(monkeypatch, tmp_path)
                 json={"file": {"name": "files/requests", "mimeType": "application/jsonl", "state": "ACTIVE"}},
                 headers={"x-goog-upload-status": "final"},
             )
-        if request.method == "POST" and path == "/v1beta/models/gemini-2.5-flash:batchGenerateContent":
+        if request.method == "POST" and path == "/v1beta/models/gemini-3.5-flash-lite:batchGenerateContent":
             assert json.loads(request.content) == {"batch": {"inputConfig": {"fileName": "files/requests"}}}
             return httpx.Response(200, json={"name": "batches/job-1", "metadata": {"state": "BATCH_STATE_PENDING"}})
         if request.method == "GET" and path == "/v1beta/batches/job-1":
@@ -75,7 +75,7 @@ def test_batch_file_lifecycle_uses_real_sdk_serialization(monkeypatch, tmp_path)
             uploaded = client.upload_jsonl_file(str(input_path), "Batch requests")
             assert uploaded == "files/requests"
 
-            created = client.create_batch_job("gemini-2.5-flash", uploaded)
+            created = client.create_batch_job("gemini-3.5-flash-lite", uploaded)
             assert client._state_str(created.state) == "JOB_STATE_PENDING"
 
             completed = client.get_batch_job(created.name)

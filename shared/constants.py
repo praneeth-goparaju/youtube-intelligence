@@ -16,6 +16,6 @@ ANALYSIS_TYPES = [
 ]
 
 
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 BATCH_ANALYSIS_VERSION = "2.1"

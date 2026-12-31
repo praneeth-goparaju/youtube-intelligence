@@ -29,12 +29,12 @@ for (const envPath of envPaths) {
 
 async function listImageModels() {
   const client = new GoogleGenAI({ apiKey: process.env.GOOGLE_API_KEY || '' });
-  console.log('Listing models with image support or "2.5" in name...\n');
+  console.log('Listing models with image support...\n');
 
   const result = await client.models.list();
   for await (const model of result) {
     const name = model.name || '';
-    if (name.includes('image') || name.includes('imagen') || name.includes('2.5')) {
+    if (name.includes('image')) {
       console.log(`  ${name}`);
     }
   }
@@ -67,7 +67,7 @@ async function testModel(modelName: string) {
 
 async function main() {
   await listImageModels();
-  await testModel('gemini-2.5-flash');
+  await testModel('gemini-3.1-flash-image');
 }
 
 main();
