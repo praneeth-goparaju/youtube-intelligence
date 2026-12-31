@@ -55,7 +55,7 @@ class ProgressTracker:
         self._save()
 
     def force_save(self) -> None:
-        """Force immediate save (call at end of batch)."""
+        """Save now. Without it the last few videos of a channel are missing from the saved progress."""
         self._save(force=True)
 
     def get_progress(self) -> float:
@@ -108,19 +108,3 @@ class ProgressTracker:
                 )
             return True
         return False
-
-    def print_status(self) -> None:
-        """Print current status to console."""
-        stats = self.get_stats()
-        print(f"\n{'=' * 60}")
-        print(f"Analysis: {stats['analysisType'].upper()}")
-        print(f"{'=' * 60}")
-        print(f"Progress: {stats['progress']:.1f}% ({stats['processed']}/{stats['totalVideos']})")
-        print(f"Successful: {stats['successful']}")
-        print(f"Failed: {stats['failed']}")
-        print(f"Skipped: {stats['skipped']}")
-        if stats["elapsedSeconds"]:
-            minutes = int(stats["elapsedSeconds"] // 60)
-            seconds = int(stats["elapsedSeconds"] % 60)
-            print(f"Elapsed: {minutes}m {seconds}s")
-        print(f"{'=' * 60}\n")

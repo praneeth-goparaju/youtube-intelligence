@@ -37,3 +37,17 @@ def test_thumbnail_url_fetch_failure_propagates(monkeypatch):
 
     with pytest.raises(ConnectionError, match="Image unavailable"):
         thumbnail.ThumbnailAnalyzer().analyze_from_url("UC" + "a" * 22, "a" * 11, "https://example.com/image.jpg")
+
+
+def test_the_saved_progress_includes_the_last_videos_of_a_channel(monkeypatch):
+    videos = [{"id": f"{number:011d}", "title": "Recipe", "description": ""} for number in range(13)]
+    saved = []
+    monkeypatch.setattr(batch, "get_unanalyzed_videos_paginated", lambda *args, **options: videos)
+    monkeypatch.setattr(progress, "save_analysis_progress", lambda _type, data: saved.append(data["processed"]))
+    monkeypatch.setattr(batch.time, "sleep", Mock())
+    processor = batch.BatchProcessor("title_description")
+    monkeypatch.setattr(processor, "_analyze_video", lambda *args: {"ok": True})
+
+    processor.process_channel("UC" + "a" * 22)
+
+    assert saved == [0, 10, 13]
