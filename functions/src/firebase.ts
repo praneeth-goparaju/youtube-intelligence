@@ -1,11 +1,12 @@
-import * as admin from 'firebase-admin';
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { getFirestore, type Query } from 'firebase-admin/firestore';
 import type { Insights, ThumbnailInsights, TitleInsights, TimingInsights, ContentGapInsights } from './types';
 
-if (!admin.apps.length) {
-  admin.initializeApp();
+if (getApps().length === 0) {
+  initializeApp();
 }
 
-const db = admin.firestore();
+const db = getFirestore();
 
 export async function getAllInsights(): Promise<Insights> {
   const insights: Insights = {};
@@ -93,7 +94,7 @@ export async function listGenerations(
   type?: 'ideas' | 'recommendation',
   limit = 50
 ): Promise<Array<{ id: string } & GenerationDoc>> {
-  let query: admin.firestore.Query = db.collection('generations')
+  let query: Query = db.collection('generations')
     .orderBy('savedAt', 'desc')
     .limit(limit);
 

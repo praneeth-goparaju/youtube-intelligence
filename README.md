@@ -13,7 +13,7 @@ Each phase reads the previous phase's output from Firestore.
 
 ## Requirements
 
-- Node.js 20 and Python 3.11 (the pinned scipy does not support newer Pythons)
+- Node.js 24 and Python 3.11 (the pinned scipy does not support newer Pythons)
 - A [YouTube Data API v3 key](https://console.cloud.google.com/apis/credentials)
 - A [Firebase project](https://console.firebase.google.com/) with Firestore and Storage, and a service account
 - A [Gemini API key](https://aistudio.google.com/app/apikey)
