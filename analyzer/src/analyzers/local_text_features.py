@@ -49,7 +49,6 @@ _EMOJI_CHARS = (
 _EMOJI_RE = re.compile(f"[{_EMOJI_CHARS}][{_EMOJI_CHARS}\u200d\ufe0f]*")
 
 
-_BRACKET_RE = re.compile(r"[\(\)\[\]\{\}]")
 _ROUND_BRACKET_RE = re.compile(r"\(([^)]*)\)")
 _SQUARE_BRACKET_RE = re.compile(r"\[([^\]]*)\]")
 _CURLY_BRACKET_RE = re.compile(r"\{([^}]*)\}")
@@ -105,7 +104,7 @@ _LIKE_RE = re.compile(
 _COMMENT_RE = re.compile(r"\bcomment(?:s|ed)?\b", re.IGNORECASE)
 
 _SPONSOR_RE = re.compile(
-    r"\b(?:sponsor(?:ed|ship)?|#ad|paid\s+(?:promotion|partnership)|"
+    r"#ad\b|\b(?:sponsor(?:ed|ship)?|paid\s+(?:promotion|partnership)|"
     r"brand\s+partner(?:ship)?|collab(?:oration)?\s+with)\b",
     re.IGNORECASE,
 )
@@ -117,6 +116,9 @@ _DISCLOSURE_RE = re.compile(
 _DISCOUNT_RE = re.compile(
     r"\b(?:(?:use|promo|discount|coupon)\s+code\b\s*[:=-]?|code\s*:)\s*[A-Za-z0-9][A-Za-z0-9_-]*",
     re.IGNORECASE,
+)
+_OTHER_CODE_RE = re.compile(
+    r"\b(?:pin|zip|postal|area|branch|ifsc|swift|hsn|qr|source|dress)[\s-]*code\s*:", re.IGNORECASE
 )
 # "store" and "shop" alone are ordinary words ("store in the fridge").
 _MERCH_RE = re.compile(
@@ -579,7 +581,7 @@ def _extract_description_features(description: str) -> dict[str, Any]:
         "monetization": {
             "hasSponsorMention": bool(_SPONSOR_RE.search(description)),
             "hasDisclosure": bool(_DISCLOSURE_RE.search(description)),
-            "hasDiscountCode": bool(_DISCOUNT_RE.search(description)),
+            "hasDiscountCode": bool(_DISCOUNT_RE.search(_OTHER_CODE_RE.sub("", description))),
             "hasMerchLink": bool(_MERCH_RE.search(description)),
             "hasDonationLink": bool(_DONATION_RE.search(description)),
         },

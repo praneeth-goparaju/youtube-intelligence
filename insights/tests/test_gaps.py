@@ -113,6 +113,22 @@ class TestFindContentGaps:
         saturated_topics = [t["topic"] for t in result["saturatedTopics"]]
         assert "cooking" in saturated_topics
 
+    def test_spelling_variants_are_one_topic(self):
+        variants = ["Millet Dosa", "Millet Dosa", "millet dosa", "millet dosa "]
+        videos = [make_video(sub_niche=name, vps=4.0) for name in variants]
+        videos += [make_video(sub_niche="biryani", vps=1.0) for _ in range(60)]
+
+        (gap,) = GapAnalyzer(videos, get_vps).find_content_gaps()["highOpportunity"]
+        assert (gap["topic"], gap["videoCount"]) == ("cooking/millet dosa", 4)
+
+    def test_absent_answers_are_no_topic_and_no_keyword(self):
+        videos = [make_video(sub_niche="none", primary_kw="None", secondary_kws="N/A, none", vps=4.0) for _ in range(4)]
+        videos += [make_video(sub_niche="biryani", vps=1.0) for _ in range(60)]
+        analyzer = GapAnalyzer(videos, get_vps)
+
+        assert [gap["topic"] for gap in analyzer.find_content_gaps()["highOpportunity"]] == ["cooking"]
+        assert analyzer.analyze_keyword_gaps()["highValueKeywords"] == []
+
 
 class TestAnalyzeKeywordGaps:
     def test_basic_keyword_analysis(self):

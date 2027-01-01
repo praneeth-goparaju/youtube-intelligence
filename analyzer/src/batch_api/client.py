@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from ..config import config, logger
 
@@ -46,6 +46,16 @@ def get_client() -> genai.Client:
     return _client
 
 
+def access_refused_reason(error: errors.ClientError) -> str | None:
+    """Explain a 401 or 403 for a job. The job stays open, because with the right key it can still be imported."""
+    if error.code not in (401, 403):
+        return None
+    return (
+        f"Gemini refused access to the job ({error.code}). The API key or its permission is the likely cause. "
+        "Nothing was closed."
+    )
+
+
 def upload_jsonl_file(file_path: str, display_name: str) -> str:
     """Upload a JSONL file for batch processing.
 
@@ -73,7 +83,7 @@ def create_batch_job(model: str, src_file_name: str) -> Any:
     """Create a batch prediction job.
 
     Args:
-        model: Model name (e.g., "gemini-2.5-flash").
+        model: Model name (e.g., "gemini-3.5-flash-lite").
         src_file_name: Uploaded file resource name (e.g., "files/abc123").
 
     Returns:

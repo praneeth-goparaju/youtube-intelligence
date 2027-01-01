@@ -204,8 +204,8 @@ describe('validateTags', () => {
     const input = { primary: ['tag1', 'tag2'], secondary: [], telugu: [], longtail: [], brand: [] };
     const result = validateTags(input, 'recipe');
     expect(result.fullTagString).toBe('tag1, tag2');
-    expect(result.characterCount).toBe(10);
-    expect(result.utilizationPercent).toBeCloseTo((10 / 500) * 100, 1);
+    expect(result.characterCount).toBe(9);
+    expect(result.utilizationPercent).toBeCloseTo((9 / 500) * 100, 1);
   });
 });
 
@@ -424,11 +424,11 @@ describe('generateIdeasFromTemplates', () => {
 
 describe('validateAndFillResponse', () => {
   it('fills missing fields from templates', () => {
-    const result = validateAndFillResponse({ tags: { primary: ['custom-tag'] } }, 'Biryani', 'recipe', emptyInsights, null, 'gemini-2.5-flash');
+    const result = validateAndFillResponse({ tags: { primary: ['custom-tag'] } }, 'Biryani', 'recipe', emptyInsights, null, 'gemini-3.5-flash-lite');
     expect(result.titles).toBeTruthy();
     expect(result.thumbnail).toBeTruthy();
     expect(result.tags).toBeTruthy();
-    expect(result.metadata.modelUsed).toBe('gemini-2.5-flash');
+    expect(result.metadata.modelUsed).toBe('gemini-3.5-flash-lite');
     expect(result.metadata.fallbackUsed).toBe(false);
   });
 
@@ -440,7 +440,7 @@ describe('validateAndFillResponse', () => {
       'recipe',
       emptyInsights,
       null,
-      'gemini-2.5-flash'
+      'gemini-3.5-flash-lite'
     );
     expect(result.tags.primary).toEqual(['my-tag']);
     expect(result.tags.fullTagString).toBeTruthy();

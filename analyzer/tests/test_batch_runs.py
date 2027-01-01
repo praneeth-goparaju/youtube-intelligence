@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from google.genai import errors
 
-from analyzer.src import firebase_client, main
+from analyzer.src import firebase_client, gemini_client, main
 from analyzer.src.batch_api import import_results, prepare, submit
 from analyzer.tests.fake_firestore import FakeFirestore
 
@@ -24,6 +24,8 @@ class FakeBatchApi:
         self.files = {}
         self.jobs = []
         self.blocked = set()
+        self.row_errors = {}
+        self.lookup_error = None
         self.download_error = None
         self.dropped_rows = 0
 
@@ -37,6 +39,8 @@ class FakeBatchApi:
         return SimpleNamespace(name=self.jobs[-1].name, state="JOB_STATE_PENDING")
 
     def finished(self, name, **_options):
+        if self.lookup_error:
+            raise self.lookup_error
         return SimpleNamespace(
             state="JOB_STATE_SUCCEEDED", dest=SimpleNamespace(file_name=name.replace("batches", "results"))
         )
@@ -45,7 +49,12 @@ class FakeBatchApi:
         if self.download_error:
             raise self.download_error
         keys = self.jobs[int(name.split("/")[1])].keys
-        rows = [{"key": key, "response": BLOCKED if key[25:36] in self.blocked else GOOD} for key in keys]
+        rows = [
+            {"key": key, "error": self.row_errors[key[25:36]]}
+            if key[25:36] in self.row_errors
+            else {"key": key, "response": BLOCKED if key[25:36] in self.blocked else GOOD}
+            for key in keys
+        ]
         Path(output_path).write_text("\n".join(json.dumps(row) for row in rows[: len(rows) - self.dropped_rows]))
         return output_path
 
@@ -165,6 +174,53 @@ def test_a_job_whose_results_are_gone_does_not_block_later_runs(db, api, code):
     assert len(analyzed(db)) == 3
 
 
+def test_a_job_that_gemini_no_longer_has_is_closed(db, api):
+    add_videos(db, 3)
+    api.lookup_error = errors.ClientError(404, {"error": {"message": "Job not found"}})
+    assert main.run_batch_mode(options(loop=False)) is False
+    assert only_job(db)["state"] == "JOB_STATE_FAILED"
+    assert "404" in only_job(db)["error"]
+
+    api.lookup_error = None
+    assert main.run_batch_mode(options(loop=False)) is True
+    assert len(api.jobs) == 2
+    assert len(analyzed(db)) == 3
+
+
+@pytest.mark.parametrize("code", [401, 403])
+@pytest.mark.parametrize("finished_phases", [["prepare", "submit"], ["prepare", "submit", "poll"]])
+def test_a_refused_key_closes_no_job(db, api, capsys, code, finished_phases):
+    add_videos(db, 3)
+    for phase in finished_phases:
+        assert main.run_batch_mode(options(phase=phase)) is True
+    state = only_job(db)["state"]
+
+    api.lookup_error = errors.ClientError(code, {"error": {"message": "Permission denied"}})
+    assert main.run_batch_mode(options(loop=False)) is False
+    assert only_job(db)["state"] == state
+    assert "importFailed" not in only_job(db)
+    assert "API key" in only_job(db)["error"]
+    assert "API key" in capsys.readouterr().out
+
+    api.lookup_error = None
+    assert main.run_batch_mode(options(loop=False)) is True
+    assert len(api.jobs) == 1
+    assert len(analyzed(db)) == 3
+    assert only_job(db)["error"] is None
+
+
+@pytest.mark.parametrize(("code", "times"), [(503, 5), (429, 5), (400, 3), (3, 3)])
+def test_only_an_invalid_request_counts_as_an_unusable_answer(db, api, code, times):
+    add_videos(db, 2)
+    api.row_errors = {video_id(0): {"code": code, "message": "No answer"}}
+
+    for _run in range(5):
+        main.run_batch_mode(options())
+
+    assert api.times_submitted(video_id(0)) == times
+    assert analyzed(db) == {video_id(1)}
+
+
 def test_a_short_outage_does_not_give_up_the_results(db, api):
     add_videos(db, 3)
     api.download_error = errors.ServerError(503, {"error": {"message": "Try again"}})
@@ -209,6 +265,68 @@ def test_a_file_can_be_submitted_again_when_no_job_was_created(monkeypatch, db, 
     monkeypatch.setattr(submit, "create_batch_job", api.create)
     assert main.run_batch_mode(options(phase="submit")) is True
     assert len(api.jobs) == 1
+
+
+def test_an_open_job_stops_the_preparation_and_the_submission_of_its_videos(db, api, capsys):
+    add_videos(db, 3)
+    main.run_batch_mode(options(phase="prepare"))
+    prepared = next(Path(prepare.config.PROJECT_ROOT, "data", "batch").glob("*.jsonl"))
+    content = prepared.read_text()
+    main.run_batch_mode(options(phase="submit"))
+    prepared.write_text(content)
+
+    for finished_phase in ("submit", "poll"):
+        main.run_batch_mode(options(phase=finished_phase))
+        assert main.run_batch_mode(options(phase="prepare")) is False
+        assert main.run_batch_mode(options(phase="submit")) is False
+        assert "batches/0" in capsys.readouterr().out
+    assert len(api.jobs) == 1
+
+    main.run_batch_mode(options(phase="import"))
+    add_videos(db, 4)
+    assert main.run_batch_mode(options(phase="prepare")) is True
+    assert main.run_batch_mode(options(phase="submit")) is True
+    assert api.jobs[1].keys == [f"{CHANNEL_ID}_{video_id(3)}_title_description"]
+
+
+def test_a_left_over_file_is_not_paid_for_later(monkeypatch, db, api):
+    add_videos(db, 3)
+    left_over = Path(prepare.config.PROJECT_ROOT, "data", "batch", "batch_title_description_20260101_000000.jsonl")
+    quota_error = errors.ClientError(429, {"error": {"message": "Quota exhausted"}})
+    monkeypatch.setattr(submit, "create_batch_job", lambda *_args: (_ for _ in ()).throw(quota_error))
+    assert main.run_batch_mode(options(loop=False)) is False
+    next(left_over.parent.glob("*.jsonl")).rename(left_over)
+
+    monkeypatch.setattr(submit, "create_batch_job", api.create)
+    assert main.run_batch_mode(options(loop=False)) is True
+    main.run_batch_mode(options(phase="submit"))
+    assert [api.times_submitted(video_id(index)) for index in range(3)] == [1, 1, 1]
+
+
+@pytest.mark.parametrize("failures", [2, 3])
+def test_a_paid_job_is_not_lost_when_firestore_does_not_answer(monkeypatch, db, api, capsys, failures):
+    add_videos(db, 3)
+    save = submit.save_batch_job
+    answers = iter([ConnectionError("Firestore is down")] * failures)
+
+    def save_when_firestore_answers(*arguments):
+        for error in answers:
+            raise error
+        save(*arguments)
+
+    monkeypatch.setattr(submit, "save_batch_job", save_when_firestore_answers)
+    monkeypatch.setattr(submit.time, "sleep", lambda _seconds: None)
+
+    first_run = main.run_batch_mode(options(loop=False))
+    if failures == submit.SAVE_ATTEMPTS:
+        assert first_run is False
+        assert "batches/0" in capsys.readouterr().out
+        assert main.run_batch_mode(options(loop=False)) is True
+
+    assert len(api.jobs) == 1
+    assert len(analyzed(db)) == 3
+    assert only_job(db)["importedAt"]
+    assert not list(Path(submit.config.PROJECT_ROOT, "data", "batch").glob(f"*{submit.UNSAVED_JOB_SUFFIX}"))
 
 
 def test_a_half_written_file_is_never_submitted(monkeypatch, db, api):
@@ -283,6 +401,37 @@ def test_the_program_ends_well_when_the_batches_worked(db, api, run_main, capsys
     assert run_main("--mode", "batch", "--type", "title_description") == 0
     assert "Analysis Complete" in capsys.readouterr().out
     assert run_main("--mode", "batch", "--type", "title_description") == 0, "nothing left to do is no failure"
+
+
+@pytest.mark.parametrize("arguments", [["--mode", "batch", "--limit", "5"], ["--limit", "0"], ["--limit", "-1"]])
+def test_a_limit_without_effect_is_refused(monkeypatch, db, api, run_main, capsys, arguments):
+    add_videos(db, 6)
+    monkeypatch.setattr("analyzer.src.processors.batch.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("analyzer.src.processors.batch.BatchProcessor._analyze_video", lambda *_args: {})
+    assert run_main("--type", "title_description", *arguments) == 2
+    assert "--limit" in capsys.readouterr().err
+    assert api.jobs == []
+
+
+@pytest.mark.parametrize("error", [gemini_client.GeminiRateLimitError, gemini_client.GeminiAccessError])
+@pytest.mark.parametrize(("answers", "calls", "code"), [("+-----++", 6, 1), ("----+----", 9, 0)])
+def test_single_video_mode_stops_after_five_quota_or_key_errors_in_a_row(
+    monkeypatch, db, run_main, capsys, error, answers, calls, code
+):
+    add_videos(db, len(answers))
+    monkeypatch.setattr("analyzer.src.processors.batch.time.sleep", lambda _seconds: None)
+    seen = []
+
+    def analyze(_self, _channel_id, video):
+        seen.append(video["id"])
+        if answers[int(video["id"])] == "-":
+            raise error("Refused by Gemini")
+        return {}
+
+    monkeypatch.setattr("analyzer.src.processors.batch.BatchProcessor._analyze_video", analyze)
+    assert run_main("--type", "title_description") == code
+    assert len(seen) == calls
+    assert ("Refused by Gemini" in capsys.readouterr().out) is bool(code)
 
 
 @pytest.mark.parametrize("channel", [[], ["--channel", CHANNEL_ID]])

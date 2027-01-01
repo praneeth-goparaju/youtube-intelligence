@@ -10,6 +10,7 @@ vi.mock('../../src/config.js', () => ({
   },
 }));
 
+import { Firestore } from 'firebase-admin/firestore';
 import { transformAndFilterVideos } from '../../src/scraper/video-processing.js';
 import type { YouTubeVideoData } from '../../src/youtube/videos.js';
 
@@ -73,6 +74,16 @@ describe('transformAndFilterVideos', () => {
     const [video] = transformAndFilterVideos([data], 'UC123', 1000, false);
     expect(video).toMatchObject({ likeCount: 100, commentCount: null });
     expect(video.calculated).toMatchObject({ engagementRate: 10, likeRatio: 10, commentRatio: null });
+  });
+
+  it('gives Firestore a video that it accepts when YouTube leaves fields out', () => {
+    const data = makeVideoData({ id: 'upcoming001', duration: 'PT10M' });
+    delete data.snippet.categoryId;
+    data.contentDetails = { caption: 'false' };
+    const [video] = transformAndFilterVideos([data], 'UC123', 1000, false);
+    expect(video).toMatchObject({ duration: '', durationSeconds: 0, definition: '', licensedContent: false, categoryId: '', categoryName: 'Unknown' });
+    const db = new Firestore({ projectId: 'offline' });
+    expect(() => db.batch().set(db.doc('videos/upcoming001'), video)).not.toThrow();
   });
 
   it('keeps Shorts when includeShorts is true', () => {

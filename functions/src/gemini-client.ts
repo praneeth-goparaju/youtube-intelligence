@@ -1,7 +1,7 @@
 import type { GoogleGenAI } from '@google/genai';
 import { cleanJsonResponse } from './response-validation';
 
-export const GEMINI_MODEL = 'gemini-2.5-flash';
+export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 export async function generateGeminiJson(client: GoogleGenAI, prompt: string, timeoutMs = 120_000): Promise<string> {
   const response = await client.models.generateContent({

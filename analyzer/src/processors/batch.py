@@ -12,10 +12,15 @@ from shared.constants import ANALYSIS_TYPES
 from ..analyzers import ThumbnailAnalyzer, TitleDescriptionAnalyzer
 from ..config import config, logger
 from ..firebase_client import get_all_channels, get_unanalyzed_videos_paginated, record_analysis_failure
-from ..gemini_client import GeminiAPIError, GeminiRateLimitError, GeminiResponseError
+from ..gemini_client import GeminiAccessError, GeminiAPIError, GeminiRateLimitError, GeminiResponseError
 from .progress import ProgressTracker
 
 DEFAULT_VIDEO_LIMIT = int(os.environ.get("DEFAULT_VIDEO_LIMIT", "10000"))
+MAX_REFUSALS_IN_A_ROW = 5
+
+
+class AnalysisStopped(Exception):
+    """The quota is used up or the API key is refused, so the remaining videos would fail as well."""
 
 
 class BatchProcessor:
@@ -32,6 +37,7 @@ class BatchProcessor:
         self.analysis_type = analysis_type
         self.retry_failed = retry_failed
         self.progress = ProgressTracker(analysis_type)
+        self.refusals_in_a_row = 0
 
         analyzers = {
             "thumbnail": ThumbnailAnalyzer(),
@@ -105,6 +111,9 @@ class BatchProcessor:
 
         Returns:
             Processing statistics
+
+        Raises:
+            AnalysisStopped: After several quota or API key errors in a row, also over more than one channel
         """
         effective_limit = limit or DEFAULT_VIDEO_LIMIT
         videos = get_unanalyzed_videos_paginated(
@@ -119,6 +128,7 @@ class BatchProcessor:
 
         for video in tqdm(videos, desc=f"  Analyzing {self.analysis_type}s"):
             video_id = video["id"]
+            refusal = None
 
             try:
                 result = self._analyze_video(channel_id, video)
@@ -131,7 +141,13 @@ class BatchProcessor:
             except GeminiRateLimitError as e:
                 logger.warning(f"Rate limit hit for {video_id}: {e}")
                 self.progress.record_failure()
+                refusal = e
                 time.sleep(config.REQUEST_DELAY * 4)
+
+            except GeminiAccessError as e:
+                logger.error(f"Access refused for {video_id}: {e}")
+                self.progress.record_failure()
+                refusal = e
 
             except GeminiResponseError as e:
                 logger.error(f"Invalid Gemini response for {video_id}: {e}")
@@ -149,6 +165,13 @@ class BatchProcessor:
             except Exception as e:
                 logger.error(f"Unexpected error processing {video_id}: {type(e).__name__}: {e}")
                 self.progress.record_failure()
+
+            self.refusals_in_a_row = self.refusals_in_a_row + 1 if refusal else 0
+            if self.refusals_in_a_row == MAX_REFUSALS_IN_A_ROW:
+                self.progress.force_save()
+                raise AnalysisStopped(
+                    f"Stopped after {MAX_REFUSALS_IN_A_ROW} quota or API key errors in a row. The last one: {refusal}"
+                )
 
             time.sleep(config.REQUEST_DELAY)
 

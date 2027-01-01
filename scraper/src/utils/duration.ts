@@ -70,7 +70,7 @@ export function isShortVideoDetailed({
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
     return { isShort: false, confidence: 'low', reason: 'No usable duration' };
   }
-  const maximumDuration = publishedAt.getTime() < Date.parse('2024-10-15T00:00:00Z') ? 60 : 180;
+  const maximumDuration = publishedAt.getTime() < Date.parse('2024-10-15T00:00:00Z') && !inShortsPlaylist ? 60 : 180;
   if (durationSeconds > maximumDuration) {
     return { isShort: false, confidence: 'high', reason: `Duration exceeds ${maximumDuration} seconds` };
   }

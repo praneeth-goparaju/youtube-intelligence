@@ -84,12 +84,6 @@ export const THUMBNAIL_SPECS: Record<ContentType, ThumbnailRecommendation> = {
           color: '#FFFF00',
           style: 'bold-with-outline',
         },
-        secondary: {
-          content: 'Telugu text',
-          position: 'bottom',
-          color: '#FFFFFF',
-          language: 'telugu',
-        },
       },
       graphics: {
         addArrow: true,

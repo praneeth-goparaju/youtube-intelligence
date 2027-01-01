@@ -26,23 +26,6 @@ export function getHourIST(date: Date): number {
   }).format(date));
 }
 
-export function containsTelugu(text: string): boolean {
-  return /[\u0C00-\u0C7F]/.test(text);
-}
-
-export function containsEnglish(text: string): boolean {
-  return /[a-zA-Z]/.test(text);
-}
-
-export function containsNumber(text: string): boolean {
-  return /\d/.test(text);
-}
-
-export function containsEmoji(text: string): boolean {
-  const emojiRegex = /[\u{1F600}-\u{1F64F}]|[\u{1F300}-\u{1F5FF}]|[\u{1F680}-\u{1F6FF}]|[\u{1F1E0}-\u{1F1FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}]/u;
-  return emojiRegex.test(text);
-}
-
 /** Remove API keys from a text before it is shown or stored. */
 export function hideApiKeys(text: string): string {
   return text.replace(/([?&]key=)[^&\s"']+/g, '$1[hidden]').replace(/AIza[\w-]{30,}/g, '[hidden]');
@@ -75,14 +58,6 @@ export async function retry<T>(
 
 export function formatNumber(num: number): string {
   return num.toLocaleString('en-US');
-}
-
-export function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 Bytes';
-  const k = 1024;
-  const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
 export const VIDEO_CATEGORIES: Record<string, string> = {

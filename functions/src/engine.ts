@@ -113,7 +113,7 @@ export class RecommendationEngine {
 
     try {
       const parsed = JSON.parse(responseText);
-      return validateAndFillResponse(parsed, topic, type, this.insights, this.insightsVersion, GEMINI_MODEL);
+      return validateAndFillResponse(parsed, topic, type, this.insights, this.insightsVersion, GEMINI_MODEL, angle);
     } catch (error) {
       console.error('Failed to parse AI response:', error);
       throw new Error(`Invalid AI response format: ${error instanceof Error ? error.message : error}`);

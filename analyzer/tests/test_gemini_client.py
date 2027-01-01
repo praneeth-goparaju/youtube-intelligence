@@ -199,6 +199,18 @@ def test_invalid_responses_are_not_retried(transport, body):
     sleeps.assert_not_called()
 
 
+@pytest.mark.parametrize("code", [401, 403])
+def test_a_refused_key_is_not_tried_again(transport, code):
+    requests, responses, sleeps, _ = transport
+    responses.append(httpx.Response(code, json={"error": {"code": code, "message": "Permission denied"}}))
+
+    with pytest.raises(gemini_client.GeminiAccessError):
+        gemini_client.analyze_text("Analyze", "Input")
+
+    assert len(requests) == 1
+    sleeps.assert_not_called()
+
+
 def test_connection_probe_uses_current_sdk_and_client_can_close(transport):
     requests, responses, _, clients = transport
     responses.append(httpx.Response(200, json=response_body("OK")))

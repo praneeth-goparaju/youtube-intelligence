@@ -82,15 +82,15 @@ export interface YouTubeVideoData {
       maxres?: { url: string };
     };
     tags?: string[];
-    categoryId: string;
+    categoryId?: string;
     defaultLanguage?: string;
     defaultAudioLanguage?: string;
   };
   contentDetails: {
-    duration: string;
-    definition: string;
+    duration?: string;
+    definition?: string;
     caption: string;
-    licensedContent: boolean;
+    licensedContent?: boolean;
   };
   statistics: {
     viewCount?: string;
@@ -184,7 +184,8 @@ export function transformVideoData(
   inShortsPlaylist = false
 ): Omit<Video, 'thumbnailStoragePath'> {
   const publishedAt = new Date(data.snippet.publishedAt);
-  const durationSeconds = parseDuration(data.contentDetails.duration);
+  const duration = data.contentDetails.duration ?? '';
+  const durationSeconds = parseDuration(duration);
 
   const thumbnails: VideoThumbnails = {
     default: data.snippet.thumbnails.default?.url || '',
@@ -218,7 +219,7 @@ export function transformVideoData(
 
     thumbnails,
 
-    duration: data.contentDetails.duration,
+    duration,
     durationSeconds,
 
     viewCount,
@@ -227,15 +228,15 @@ export function transformVideoData(
 
     tags,
 
-    categoryId: data.snippet.categoryId,
-    categoryName: VIDEO_CATEGORIES[data.snippet.categoryId] || 'Unknown',
+    categoryId: data.snippet.categoryId ?? '',
+    categoryName: VIDEO_CATEGORIES[data.snippet.categoryId ?? ''] || 'Unknown',
     defaultLanguage: data.snippet.defaultLanguage || null,
     defaultAudioLanguage: data.snippet.defaultAudioLanguage || null,
     madeForKids: data.status?.madeForKids || false,
 
-    definition: data.contentDetails.definition,
+    definition: data.contentDetails.definition ?? '',
     caption: data.contentDetails.caption === 'true',
-    licensedContent: data.contentDetails.licensedContent,
+    licensedContent: data.contentDetails.licensedContent ?? false,
 
     topicCategories: data.topicDetails?.topicCategories || [],
 
@@ -246,8 +247,4 @@ export function transformVideoData(
 
     calculated,
   };
-}
-
-export function getThumbnailUrl(videoId: string, quality: string = 'mqdefault'): string {
-  return `https://img.youtube.com/vi/${videoId}/${quality}.jpg`;
 }
